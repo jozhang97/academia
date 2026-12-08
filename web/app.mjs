@@ -1,6 +1,6 @@
 import { cards, projects, startingDeck } from './cards.mjs';
 import {
-  buy, canBuy, canPlay, choiceTitles, createGame, current, emptyPiles, endTurn, enterBuy,
+  buy, canBuy, canPlay, choiceTitles, createGame, current, decisionSeat, emptyPiles, endTurn, enterBuy,
   pileCount, play, playTreasures, resolveChoice, payDebt, score, selectKingdom, spendTA, topCard, upgradeGame,
 } from './game.mjs';
 import { icon } from './icons.mjs';
@@ -28,8 +28,8 @@ let setupLineup = [...game.lineup];
 let localMatch = game;
 let localStarted = hasSavedMatch;
 const inviteId = new URL(location.href).searchParams.get('room');
-const canInteract = () => !online || (online.status === 'ready' && online.view?.game && online.view.seat === game.active);
-const viewingLab = () => online?.view?.game ? game.players[online.view.seat] : current(game);
+const canInteract = () => !online || (online.status === 'ready' && online.view?.game && online.view.seat === (game.decisionSeat ?? game.active));
+const viewingLab = () => online?.view?.game ? game.players[online.view.seat] : game.players[decisionSeat(game)];
 
 function save() {
   if (online) return;
@@ -110,7 +110,7 @@ function render() {
   const playedCards = hidden ? [] : [...player.play, ...player.durations.map(({ id }) => id)];
   const phaseHelp = finished ? 'See the final standings.'
     : online && online.status !== 'ready' ? 'Reconnecting to the room…'
-    : online && !yourTurn ? 'Waiting for the active lab.' : phase === 'cleanup' ? 'Resolve Cleanup effects.' : inBuy ? 'Play Treasures, then buy from the supply.' : 'Play an Action card or move to Buy.';
+    : online && !yourTurn ? `Waiting for ${escape(game.players[game.decisionSeat ?? game.active].name)}.` : phase === 'cleanup' ? 'Resolve Cleanup effects.' : inBuy ? 'Play Treasures, then buy from the supply.' : 'Play an Action card or move to Buy.';
   board.innerHTML = `
     <div class="playmat">
       <div class="supply">
@@ -202,7 +202,7 @@ function dismissModal() {
 
 function showRequiredModal() {
   if (game.handoff) {
-    openModal('handoff', `Pass to ${escape(current(game).name)}`, '<p>The next hand is hidden. When you have the screen, reveal your cards.</p>' +
+    openModal('handoff', `Pass to ${escape(viewingLab().name)}`, '<p>The next hand is hidden. When you have the screen, reveal your cards.</p>' +
       button('reveal', 'I’m ready', 'primary'), { close: false });
   } else if (game.choice) {
     openModal('choice', choiceTitles[game.choice.kind], `<div class="choice-list">${game.choice.items.map(({ id, label }, index) =>
@@ -250,7 +250,7 @@ function showCard(where, index) {
   else if (game.phase === 'buy' && player.owed) status = 'Pay your outstanding Debt before buying.';
   else if (game.phase === 'buy') status = game.buys ? `You need ${card.cost - game.coins} more coins.` : 'You have no Buys remaining.';
   openModal('detail', card.name, `<div class="card-detail">${art(id, 'detail-art')}
-    <p>${card.text}</p></div>
+    <p>${card.text}</p>${card.source ? `<small>${card.source}${card.credit ? ' · ' + card.credit : ''}</small>` : ''}</div>
     ${status ? `<p class="hint">${status}</p>` : ''}${action}`,
   { label: (card.type ?? 'Project') + (where === 'supply' && index === 'debt' ? ' · Technical Debt' : '') + (card.cost === null ? '' : ` · ${cardPrice(card)}`) });
 }
@@ -380,7 +380,12 @@ async function copyInvite() {
 }
 
 function takeMove(command, value, localMove) {
-  if (!online) return commit(localMove());
+  if (!online) {
+    const before = decisionSeat(game);
+    const changed = localMove();
+    if (changed && before !== decisionSeat(game)) game.handoff = true;
+    return commit(changed);
+  }
   if (!canInteract()) return;
   const sent = online.transport?.move(command, value, online.view.revision);
   if (!sent) announcement.textContent = 'The move could not be sent. Try again when connected.';

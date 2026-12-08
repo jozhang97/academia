@@ -27,6 +27,8 @@ export const cards = {
   postdoc: card('Postdoc Search', 'Action', 5, 'people', '+2 Cards. You may trash a card from your hand for TA Hours equal to its coin cost.'),
   auction: card('Surplus Equipment Auction', 'Action', 5, 'rotate', '+1 coin and +1 Buy. Gain a random Treasure from the Loot pile.'),
   rerun: card('Automatic Rerun', 'Action', 0, 'rotate', 'Command. +1 Card and +1 Action. Replay the next non-Command Action you play this turn once. Costs 4 Debt.', { debtCost: 4, command: true }),
+  poacher: card('Equipment Poacher', 'Duration', 5, 'clock', 'When anyone gains a Treasure, you may play this from your hand. At the start of your next turn, gain a Treasure costing up to 6 coins into your hand.', { source: 'Pirate · Seaside', credit: 'AvaScry' }),
+  scavenger: card('Lab Scavenger', 'Action', 4, 'archive', '+1 Card and +1 Action. Reveal the top card of your deck. Put a revealed Treasure into your hand. If you reveal an Action or Victory card, gain a Lab Scavenger.', { source: 'Magpie · Adventures' }),
   freezer: card('Broken Freezer', 'Starter', null, 'snow', 'When you buy a Victory card, you may trash this from your hand.'),
   bench: card('Spare Bench', 'Action', null, 'bench', '+2 Actions.'),
   thesis: card('Abandoned Thesis', 'Victory', null, 'book', 'Worth 0 points. When trashed: +1 Card.'),
@@ -42,7 +44,7 @@ export const projects = {
   waste: { name: 'Hazardous Waste Protocol', cost: 3, icon: 'flask', text: 'When another effect trashes a card, you may trash another card from your hand.' },
 };
 
-export const kingdom = ['chair', 'double', 'hype', 'salvage', 'creep', 'seminar', 'revise', 'interns', 'offsite', 'study', 'recovered', 'triplicate', 'archivist', 'overnight', 'manager', 'center', 'postdoc', 'auction', 'rerun'];
+export const kingdom = ['chair', 'double', 'hype', 'salvage', 'creep', 'seminar', 'revise', 'interns', 'offsite', 'study', 'recovered', 'triplicate', 'archivist', 'overnight', 'manager', 'center', 'postdoc', 'auction', 'rerun', 'poacher', 'scavenger'];
 export const basics = ['cpu', 'gpu', 'grant', 'poster', 'conference', 'journal', 'retraction', 'debt'];
 export const debt = ['reagents', 'notebook', 'repo', 'workstation', 'maintainer'];
 export const startingDeck = [...Array(7).fill('cpu'), 'freezer', 'bench', 'thesis'];

@@ -16,7 +16,7 @@ The workflow runs the tests and publishes the static `dist/` build. Multiplayer 
 
 ## Match setup
 
-Each match uses ten of the nineteen Kingdom piles. The setup screen previews the piles and the fixed ten-card starting deck, which includes seven CPU Hours. Local players or the online host can shuffle the selection before starting.
+Each match uses ten of the twenty-one Kingdom piles. The setup screen previews the piles and the fixed ten-card starting deck, which includes seven CPU Hours. Local players or the online host can shuffle the selection before starting.
 
 Workshop Posters score 1 point, Conference Papers score 3, and Journal Papers score 6. An empty Journal Paper pile ends the match after the current turn. Winning labs earn Tenure.
 

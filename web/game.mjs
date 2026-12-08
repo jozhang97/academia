@@ -84,6 +84,7 @@ export function upgradeGame(state) {
   return state;
 }
 
+export const decisionSeat = state => state.choice?.seat ?? state.active;
 export const current = state => state.players[state.active];
 export const pileCount = (state, id) => id === 'debt' ? state.supply.debt.length : ownCount(state.supply, id);
 export const topCard = (state, id) => id === 'debt' ? state.supply.debt.at(-1) : id;
@@ -129,6 +130,11 @@ function receive(state, id, playerIndex, destination) {
   log(state, `${player.name} gains ${cards[id].name}.`);
   if (id === 'seminar') takeFlag(state, playerIndex);
   if (id === 'interns') player.ta += 2;
+  if (cards[id].type === 'Treasure') {
+    const seats = state.players.map((_, offset) => (state.active + offset) % state.players.length);
+    enqueue(state, ...seats.filter(seat => state.players[seat].hand.includes('poacher'))
+      .map(seat => ['poacherReaction', seat]));
+  }
   if (id === 'recovered' && playerIndex === state.active) enqueue(state, ['recovered', destination]);
 }
 
@@ -186,18 +192,22 @@ function gainOptions(state, min, max) {
   });
 }
 
-function playPhysical(state, id, repeats = 1, after = null) {
-  const player = current(state);
+function playPhysical(state, id, repeats = 1, after = null, seat = state.active) {
+  const player = state.players[seat];
   const card = cards[id];
   const duration = card.type === 'Duration' ? player.durations.length : -1;
   const playIndex = player.play.length;
   if (duration >= 0) player.durations.push({ id, due: true, permanent: id === 'manager', packets: [], runs: 0 });
   else player.play.push(id);
-  if (isAction(id) && !card.command && state.reruns) {
+  if (seat === state.active && isAction(id) && !card.command && state.reruns) {
     repeats += state.reruns;
     state.reruns = 0;
   }
   log(state, `${player.name} plays ${card.name}${repeats > 1 ? ` ×${repeats}` : ''}.`);
+  if (id === 'poacher') {
+    player.durations[duration].runs = repeats;
+    return;
+  }
   const effects = Array.from({ length: repeats }, () => ['effect', id, duration]);
   if (after === 'trash') effects.push(['trashPlay', playIndex]);
   enqueue(state, ...effects);
@@ -261,6 +271,17 @@ function effect(state, id, durationIndex) {
       if (loot) receive(state, loot, state.active, 'discard');
       break;
     }
+    case 'scavenger': {
+      draw(player, 1);
+      state.actions++;
+      const revealed = takeTop(player);
+      if (!revealed) break;
+      log(state, `${player.name} reveals ${cards[revealed].name}.`);
+      if (cards[revealed].type === 'Treasure') player.hand.push(revealed);
+      else player.deck.push(revealed);
+      if (isAction(revealed) || cards[revealed].type === 'Victory') gain(state, 'scavenger');
+      break;
+    }
     case 'rerun': draw(player, 1); state.actions++; state.reruns++; break;
     case 'bench': state.actions += 2; break;
     case 'reagents': state.coins++; break;
@@ -277,6 +298,8 @@ function effect(state, id, durationIndex) {
 }
 
 export const choiceTitles = {
+  poacherReaction: 'Play Equipment Poacher in response to the Treasure gain?',
+  poacherGain: 'Gain a Treasure costing up to 6 coins into your hand',
   chairFirst: 'Department Chair · first choice', chairSecond: 'Department Chair · second choice',
   chairDiscard: 'Choose a card to discard', chairTop: 'Put a card on top of your deck',
   double: 'Play a Treasure twice, then trash it', hype: 'Play another Hype Cycle',
@@ -298,8 +321,8 @@ function staysInPlay(duration) {
 }
 
 function runQueue(state) {
-  const player = current(state);
   while (!state.choice && state.queue.length) {
+    const player = current(state);
     const [job, value, extra] = state.queue.shift();
     switch (job) {
       case 'effect': effect(state, value, extra); break;
@@ -336,9 +359,20 @@ function runQueue(state) {
         select(state, 'revise', [...entries(player.play, 'play'), ...expiring].filter(({ id }) => isAction(id)), 'Skip revision');
         break;
       }
+      case 'poacherReaction': {
+        const index = state.players[value].hand.indexOf('poacher');
+        if (index >= 0) select(state, job, [{ id: 'poacher', index }], 'Pass', { seat: value });
+        break;
+      }
+      case 'poacherGain':
+        select(state, job, gainOptions(state, 0, 6).filter(({ id }) => cards[id].type === 'Treasure'));
+        break;
+      case 'rotate':
+        select(state, job, handOptions(state).filter(({ id }) => cards[id].type === 'Victory'), 'Keep my Victory cards');
+        break;
       case 'cleanup':
         finishTurn(state);
-        return;
+        break;
     }
   }
 }
@@ -348,10 +382,17 @@ export function resolveChoice(state, option) {
   if (!choice) return false;
   const picked = option === null ? null : choice.items[option];
   if ((option === null && !choice.skip) || (option !== null && !picked)) return false;
-  const player = current(state);
+  const player = state.players[decisionSeat(state)];
   const handCard = () => player.hand.splice(picked.index, 1)[0];
   state.choice = null;
   switch (choice.kind) {
+    case 'poacherReaction':
+      if (picked) {
+        playPhysical(state, handCard(), 1, null, choice.seat);
+        enqueue(state, ['poacherReaction', choice.seat]);
+      }
+      break;
+    case 'poacherGain': gain(state, picked.pile, state.active, 'hand'); break;
     case 'chairFirst':
       enqueue(state, ['chairSecond']);
       if (option === 0) enqueue(state, ['chairDiscard', 2]);
@@ -578,13 +619,15 @@ function finishTurn(state) {
       state.coins++;
     } else if (duration.id === 'study') {
       next.hand.push(...duration.packets.splice(0));
+    } else if (duration.id === 'poacher' && duration.due) {
+      for (let i = 0; i < duration.runs; i++) state.queue.push(['poacherGain']);
     } else if (duration.id === 'manager' || duration.due) {
       draw(next, duration.runs);
       if (duration.id === 'overnight') state.buys += duration.runs;
     }
     duration.due = false;
   }
-  if (next.projects.includes('rotate')) select(state, 'rotate', handOptions(state).filter(({ id }) => cards[id].type === 'Victory'), 'Keep my Victory cards');
+  if (next.projects.includes('rotate')) state.queue.push(['rotate']);
 }
 
 export function score(state) {

@@ -321,3 +321,36 @@ test('Revise can trash a Study with no cards set aside at Cleanup', () => {
   assert.deepEqual(player.durations, []);
   assert(player.discard.includes('conference'));
 });
+
+test('Scavenger draws first, then reveals and resolves the new top card', () => {
+  for (const revealed of ['grant', 'bench', 'study', 'poster', 'freezer', undefined]) {
+    const { state, player } = match(['scavenger'], 'scavenger');
+    player.deck = [];
+    player.discard = [...(revealed ? [revealed] : [])];
+    player.deck.push('cpu');
+    assert(play(state, 0));
+    assert.equal(state.actions, 1);
+    const treasure = revealed === 'grant';
+    const copy = ['bench', 'study', 'poster'].includes(revealed);
+    assert.deepEqual(player.hand, treasure ? ['cpu', 'grant'] : ['cpu']);
+    assert.deepEqual(player.deck, revealed && !treasure ? [revealed] : []);
+    assert.deepEqual(player.discard, copy ? ['scavenger'] : []);
+    assert.equal(state.supply.scavenger, copy ? 9 : 10);
+  }
+});
+
+test('Triplicate plays one Poacher for three separate Treasure gains next turn', () => {
+  const { state, player } = match(['triplicate', 'poacher'], 'poacher', 'triplicate', 'double');
+  assert(play(state, 0));
+  choose(state, 'triplicate');
+  nextRound(state);
+  state.supply.grant = 1;
+  for (const id of ['grant', 'double', 'gpu']) {
+    assert(state.choice.items.every(item => ['cpu', 'gpu', 'grant', 'double'].includes(item.id)));
+    choose(state, 'poacherGain', state.choice.items.findIndex(item => item.id === id));
+    assert.equal(player.hand.at(-1), id);
+    if (state.choice) assert(!state.choice.items.some(item => item.id === 'grant'));
+  }
+  assert.equal(state.choice, null);
+  assert.equal(player.durations.length, 1);
+});

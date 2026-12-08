@@ -1,6 +1,6 @@
 import { basics, kingdom, projects } from './cards.mjs';
 import {
-  buy, createGame, endTurn, enterBuy, play, playTreasures, resolveChoice, payDebt, score, selectKingdom, spendTA, upgradeGame,
+  buy, createGame, decisionSeat, endTurn, enterBuy, play, playTreasures, resolveChoice, payDebt, score, selectKingdom, spendTA, upgradeGame,
 } from './game.mjs';
 
 const buyables = new Set([...basics, ...kingdom, ...Object.keys(projects)]);
@@ -63,7 +63,8 @@ export function viewRoom(room, seat, onlineSeats) {
       durations: player.durations.map(duration => ({ ...duration, packets: Array(duration.packets.length).fill(null) })),
       discard: index === seat ? player.discard : [],
     })),
-    choice: seat === game.active ? game.choice : null,
+    decisionSeat: decisionSeat(game),
+    choice: seat === decisionSeat(game) ? game.choice : null,
   };
   return {
     seat, revision: room.revision, game: view, lineup: room.lineup,
@@ -74,7 +75,7 @@ export function viewRoom(room, seat, onlineSeats) {
 
 export function applyRoomMove(room, seat, { revision, command, value }) {
   const game = room.game;
-  if (!game || seat !== game.active || revision !== room.revision || game.phase === 'finished') return false;
+  if (!game || seat !== decisionSeat(game) || revision !== room.revision || game.phase === 'finished') return false;
 
   let changed;
   switch (command) {

@@ -84,3 +84,32 @@ test('the room broadcasts its exact pre-match lineup and hides future set-aside 
   assert.deepEqual(game.queue, []);
   assert.deepEqual(game.players[0].durations[0].packets, [null, null]);
 });
+
+test('a Treasure gain offers each Poacher holder their own reaction before play resumes', () => {
+  const room = readyRoom();
+  const game = room.game;
+  game.active = 0;
+  game.players[0].hand = ['poacher'];
+  game.players[0].deck = ['cpu', 'cpu', 'cpu', 'cpu', 'poacher'];
+  game.players[1].hand = ['poacher', 'poacher'];
+  const move = (seat, command, value) => applyRoomMove(room, seat, { revision: room.revision, command, value });
+  assert(move(0, 'buy-phase'));
+  assert(move(0, 'purchase', 'cpu'));
+  assert(move(0, 'skip'));
+  assert.equal(viewRoom(room, 0, new Set()).game.choice, null);
+  assert.equal(viewRoom(room, 1, new Set()).game.choice.kind, 'poacherReaction');
+  assert(!move(0, 'skip'));
+  assert(!move(1, 'end'));
+  assert(move(1, 'choice', 0));
+  assert(move(1, 'choice', 0));
+  assert.equal(game.choice, null);
+  assert.equal(game.active, 0);
+  assert.deepEqual(game.players[1].hand, []);
+  assert(move(0, 'end'));
+  assert.equal(game.choice.kind, 'poacherGain');
+  assert(move(1, 'choice', 0));
+  assert(move(0, 'choice', 0));
+  assert(move(1, 'choice', 0));
+  assert.equal(game.choice, null);
+  assert.deepEqual(game.players[1].hand, ['cpu', 'cpu']);
+});
