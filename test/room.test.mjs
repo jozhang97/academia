@@ -46,6 +46,8 @@ test('a guest snapshot redacts other hands, tokens, future draws and another lab
 test('moves must come from the active seat at the current revision', () => {
   const room = readyRoom();
   const seat = room.game.active;
+  room.game.phase = 'action';
+  room.game.players[seat].hand = ['bench', 'cpu', 'cpu', 'freezer'];
   const move = (command, value) => applyRoomMove(room, seat, { revision: room.revision, command, value });
   assert.equal(applyRoomMove(room, 1 - seat, { revision: room.revision, command: 'buy-phase' }), false);
   assert.equal(applyRoomMove(room, seat, { revision: room.revision - 1, command: 'buy-phase' }), false);
@@ -55,7 +57,6 @@ test('moves must come from the active seat at the current revision', () => {
   assert(move('purchase', 'poster'));
   assert.equal(move('purchase', 'poster'), false);
   if (room.game.choice?.kind === 'freezer') assert(move('skip'));
-  assert(move('end'));
   assert.equal(room.game.active, 1 - seat);
   assert.equal(room.game.handoff, false);
   assert.equal(room.game.supply.poster, 7);
@@ -67,6 +68,8 @@ test('finished standings are computed before hidden cards are redacted', () => {
   room.game.phase = 'finished';
   const { standings } = viewRoom(room, 1, new Set([0, 1]));
   assert.equal(standings[0].name, 'Host');
+  assert.equal(standings[0].seat, 0);
+  assert.equal(standings[1].seat, 1);
   assert.equal(standings[0].points, 6);
 });
 
@@ -89,6 +92,8 @@ test('a Treasure gain offers each Poacher holder their own reaction before play 
   const room = readyRoom();
   const game = room.game;
   game.active = 0;
+  game.phase = 'action';
+  game.buys = 2;
   game.players[0].hand = ['poacher'];
   game.players[0].deck = ['cpu', 'cpu', 'cpu', 'cpu', 'poacher'];
   game.players[1].hand = ['poacher', 'poacher'];

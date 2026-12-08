@@ -47,15 +47,19 @@ function art(id, className = 'card-art') {
 }
 
 const cardPrice = card => card.debtCost ? `${card.debtCost} Debt` : `${card.cost} ${card.cost === 1 ? 'coin' : 'coins'}`;
+const technicalDebtHelp = 'Technical Debt is a shared supply pile. When you play Hype Cycle, each rival gains the top card in turn. You can play Technical Debt cards from your hand during the Action phase. Each one uses an Action.';
+const sortCost = ({ cost, debtCost }) => debtCost === undefined ? cost : -debtCost;
+const universityOrder = lineup => [...lineup].sort((a, b) => sortCost(cards[b]) - sortCost(cards[a]));
+const hasSimpleValue = id => ['cpu', 'gpu', 'grant'].includes(id) || ['Victory', 'Penalty'].includes(cards[id]?.type);
 
-function cardFace(id, card, { count, cost = card.cost } = {}) {
+function cardFace(id, card, { count, cost = card.cost, typeLabel = card.type } = {}) {
   const value = ['Victory', 'Penalty'].includes(card.type) ? `${card.value === -1 ? '−1' : card.value} VP`
     : card.type === 'Treasure' && card.value ? `+${card.value} ${icon('coins', 13)}` : '';
   return `<span class="card-name">${card.name}</span>
     <span class="card-picture">${id ? art(id) : icon(card.icon, 32)}</span>
     <span class="card-footer">
       ${cost === null ? '' : `<span class="cost ${card.debtCost ? 'debt-price' : ''}" aria-hidden="true">${card.debtCost ? `${card.debtCost}D` : cost}</span>`}
-      <span class="card-type">${card.type}</span>
+      <span class="card-type">${typeLabel}</span>
       ${value ? `<span class="card-value">${value}</span>` : ''}
     </span>
     ${count === undefined ? '' : `<span class="stock" aria-hidden="true">${count}</span>`}`;
@@ -69,9 +73,12 @@ function supplyCard(pile, compact = false) {
   const value = card.type === 'Treasure' && card.value ? `, worth ${card.value} coins`
     : ['Victory', 'Penalty'].includes(card.type) ? `, worth ${card.value} points` : '';
   const pileLabel = pile === 'debt' && id ? ', Technical Debt' : '';
+  const control = hasSimpleValue(id)
+    ? (available ? 'data-do="purchase"' : 'disabled')
+    : 'data-do="supply"';
   return `<button class="game-card supply-card ${typeClass(card)} ${compact ? 'compact' : ''} ${count === 0 ? 'depleted' : ''} ${available ? 'affordable' : ''}"
-    data-do="supply" data-id="${pile}" aria-label="${card.name}${pileLabel}, costs ${cardPrice(card)}${value}, ${count} left${available ? ', available to buy' : ''}">
-    ${cardFace(id, card, { count })}
+    ${control} data-id="${pile}" aria-label="${card.name}${pileLabel}, costs ${cardPrice(card)}${value}, ${count} left${available ? ', available to buy' : ''}">
+    ${cardFace(id, card, { count, typeLabel: pile === 'debt' && id ? 'Technical Debt' : card.type })}
   </button>`;
 }
 
@@ -99,7 +106,10 @@ function render() {
   const hand = hidden ? '' : viewer.hand.map((id, index) => {
     const card = cards[id];
     const playable = yourTurn && canPlay(game, id);
-    return `<button class="game-card hand-card ${typeClass(card)} ${playable ? 'playable' : ''}" data-do="hand" data-id="${index}" aria-label="${card.name}${playable ? ', playable' : ''}">
+    const control = hasSimpleValue(id)
+      ? (playable ? 'data-do="play"' : 'disabled')
+      : 'data-do="hand"';
+    return `<button class="game-card hand-card ${typeClass(card)} ${playable ? 'playable' : ''}" ${control} data-id="${index}" aria-label="${card.name}${playable ? ', playable' : ''}">
       ${cardFace(id, card, { cost: null })}
     </button>`;
   }).join('');
@@ -118,15 +128,17 @@ function render() {
           <div class="section-header"><h2 id="basic-heading">Basic supply</h2></div>
           <div class="basic-grid">${['journal', 'grant', 'conference', 'gpu', 'poster', 'cpu', 'retraction', 'debt'].map(id => supplyCard(id, true)).join('')}</div>
         </section>
-        <section class="kingdom-piles" aria-labelledby="kingdom-heading">
-          <div class="section-header"><h2 id="kingdom-heading">Kingdom</h2>${button('trash', `${icon('trash', 15)} Trash <span class="count">${game.trash.length}</span>`, 'quiet small')}</div>
-          <div class="kingdom-grid">${game.lineup.map(id => supplyCard(id)).join('')}</div>
+        <section class="university-piles" aria-labelledby="university-heading">
+          <div class="section-header"><h2 id="university-heading">University</h2>${button('trash', `${icon('trash', 15)} Trash <span class="count">${game.trash.length}</span>`, 'quiet small')}</div>
+          <div class="university-grid">${universityOrder(game.lineup).map(id => supplyCard(id)).join('')}</div>
         </section>
       </div>
       <section class="play-area" aria-label="Cards in play">
         <span>In play</span>
         <div class="played-cards">${playedCards.length ? playedCards.map(id =>
-          button('played', `${art(id, 'project-art')} ${cards[id].name}`, 'quiet played-card', `data-id="${id}"`)).join('') : '<small>No cards played</small>'}</div>
+          hasSimpleValue(id)
+            ? `<span class="button quiet played-card">${art(id, 'project-art')} ${cards[id].name}</span>`
+            : button('played', `${art(id, 'project-art')} ${cards[id].name}`, 'quiet played-card', `data-id="${id}"`)).join('') : '<small>No cards played</small>'}</div>
       </section>
       <section class="turn-panel" aria-label="Turn controls">
         <div class="turn-state">
@@ -215,24 +227,27 @@ function showRequiredModal() {
 }
 
 function showScores() {
-  const standings = online?.view?.standings ?? score(game);
+  const view = online?.view;
+  const standings = view?.standings ?? score(game);
   const [first] = standings;
-  const winners = standings.filter(lab => lab.points === first.points && lab.turns === first.turns);
-  const names = winners.map(lab => lab.name).join(' and ');
-  openModal('scores', winners.length === 1 ? `${escape(names)} earns Tenure` : 'Shared Tenure',
-    `${winners.length > 1 ? `<p>${escape(names)} share the win and earn Tenure.</p>` : ''}
-    <table class="score"><thead><tr><th>Lab</th><th>Points</th><th>Turns</th></tr></thead>
-    <tbody>${standings.map(lab => `<tr><td>${escape(lab.name)}</td><td>${lab.points}</td><td>${lab.turns}</td></tr>`).join('')}</tbody></table>
+  const result = lab => lab?.points === first.points && lab.turns === first.turns
+    ? 'Congrats, you got tenure!'
+    : 'You didn’t get tenure.';
+  const title = view ? result(standings.find(lab => lab.seat === view.seat)) : 'Final standings';
+  openModal('scores', title,
+    `<table class="score"><thead><tr><th>Lab</th><th>Points</th><th>Turns</th>${view ? '' : '<th>Result</th>'}</tr></thead>
+    <tbody>${standings.map(lab => `<tr><td>${escape(lab.name)}</td><td>${lab.points}</td><td>${lab.turns}</td>${view ? '' : `<td>${result(lab)}</td>`}</tr>`).join('')}</tbody></table>
     ${online ? button('online', 'Online room', 'primary') : button('new', 'New game', 'primary')}`);
 }
 
 function showCard(where, index) {
   const player = viewingLab();
+  const isDebtPile = where === 'supply' && index === 'debt';
   const id = where === 'hand' ? player.hand[index] : where === 'project' || where === 'played' ? index : topCard(game, index);
   const card = where === 'project' ? projects[id] : cards[id];
   if (!card) {
-    if (where === 'supply' && index === 'debt')
-      openModal('detail', 'Technical Debt', '<p>This pile is empty.</p>');
+    if (isDebtPile)
+      openModal('detail', 'Technical Debt', `<p>${technicalDebtHelp}</p><p class="hint">This pile is empty.</p>`);
     return;
   }
   const inHand = where === 'hand';
@@ -249,10 +264,10 @@ function showCard(where, index) {
   else if (game.phase === 'action') status = 'Available during the Buy phase.';
   else if (game.phase === 'buy' && player.owed) status = 'Pay your outstanding Debt before buying.';
   else if (game.phase === 'buy') status = game.buys ? `You need ${card.cost - game.coins} more coins.` : 'You have no Buys remaining.';
-  openModal('detail', card.name, `<div class="card-detail">${art(id, 'detail-art')}
+  openModal('detail', card.name, `${isDebtPile ? `<p>${technicalDebtHelp}</p>` : ''}<div class="card-detail">${art(id, 'detail-art')}
     <p>${card.text}</p>${card.source ? `<small>${card.source}${card.credit ? ' · ' + card.credit : ''}</small>` : ''}</div>
     ${status ? `<p class="hint">${status}</p>` : ''}${action}`,
-  { label: (card.type ?? 'Project') + (where === 'supply' && index === 'debt' ? ' · Technical Debt' : '') + (card.cost === null ? '' : ` · ${cardPrice(card)}`) });
+  { label: (isDebtPile ? 'Technical Debt' : card.type ?? 'Project') + (card.cost === null ? '' : ` · ${cardPrice(card)}`) });
 }
 
 function showOnline(prefill = '') {
@@ -398,8 +413,8 @@ function setupPreview(lineup, shuffleAction) {
     <h3>Starting deck</h3>
     <ul class="setup-cards">${[...counts].map(([id, count]) =>
       `<li>${art(id, 'project-art')}<span>${count} × ${cards[id].name}</span></li>`).join('')}</ul>
-    <div class="setup-piles-heading"><h3>Kingdom piles</h3>${shuffleAction ? button(shuffleAction, 'Shuffle piles', 'soft small') : ''}</div>
-    <ul class="setup-cards">${lineup.map(id => `<li>${art(id, 'project-art')}<span>${cards[id].name}</span></li>`).join('')}</ul>
+    <div class="setup-piles-heading"><h3>University piles</h3>${shuffleAction ? button(shuffleAction, 'Shuffle piles', 'soft small') : ''}</div>
+    <ul class="setup-cards">${universityOrder(lineup).map(id => `<li>${art(id, 'project-art')}<span>${cards[id].name}</span></li>`).join('')}</ul>
     <p class="hint">Each lab draws five cards. The first lab is chosen at random.</p>
   </section>`;
 }
@@ -425,11 +440,12 @@ function showRules() {
   openModal('rules', 'How to play', `<div class="rule-copy">
     <p>Build a deck and publish papers to earn victory points. Win the match to earn Tenure. Play online by sharing a room link, or pass one device between turns.</p>
     <h3>Take a turn</h3>
-    <ol><li><strong>Action.</strong> You start with one Action. Each Action, Duration, or Technical Debt card you play uses one. Spend a TA Hour for another Action. Unspent TA Hours carry over.</li>
-    <li><strong>Buy.</strong> Play Treasures for coins. Spend a Buy and the listed cost to get a supply card or fund a Project. Gained cards go to your discard pile unless an effect says otherwise.</li>
+    <ol><li><strong>Action.</strong> You start with one Action. Each Action, Duration, or Technical Debt card you play uses one. Spend a TA Hour for another Action. Unspent TA Hours carry over. The game moves to Buy automatically when you have no Action you can play.</li>
+    <li><strong>Buy.</strong> Play Treasures for coins. Spend a Buy and the listed cost to get a supply card or fund a Project. Gained cards go to your discard pile unless an effect says otherwise. When you have no Buy phase moves left, Cleanup starts automatically.</li>
     <li><strong>Cleanup.</strong> Discard your hand and played cards, then draw five. Shuffle your discard pile when you need a card and your draw pile is empty. Duration cards stay in play until their final effect has resolved. Exiled cards still count for scoring.</li></ol>
-    <h3>Projects and the Chair</h3><p>Each lab may fund each Project once. Gain or trash a Seminar Organizer to take the Good Office Chair. Its holder draws six at Cleanup. Hype Cycle deals cards from the single shared Technical Debt pile.</p>
-    <h3>Debt and Loot</h3><p>Debt-priced cards give you Debt when bought. During Buy, spend 1 coin per Debt to clear it before another purchase. Technical Debt is a separate card pile. The Loot pile contains 8 of each basic Treasure and does not count toward game end.</p>
+    <h3>Projects and the Chair</h3><p>Each lab may fund each Project once. Gain or trash a Seminar Organizer to take the Good Office Chair. Its holder draws six at Cleanup.</p>
+    <h3>Technical Debt</h3><p>${technicalDebtHelp}</p>
+    <h3>Debt and Loot</h3><p>Debt-priced cards give you Debt when bought. During Buy, spend 1 coin per Debt to clear it before another purchase. The Loot pile contains 8 of each basic Treasure and does not count toward game end.</p>
     <h3>Winning</h3><p>Finish the current turn when Journal Paper runs out or three supply piles empty. Count points from every card you own. Among tied labs, the lab with fewer turns wins. If still tied, share the win and earn Tenure together.</p>
   </div>`);
 }

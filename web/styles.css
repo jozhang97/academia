@@ -26,7 +26,7 @@ nav { justify-self: end; }
 .round { display: flex; gap: 7px; align-items: center; white-space: nowrap; color: var(--gold); font-size: .875rem; }
 .button { display: inline-flex; min-height: 38px; gap: 7px; align-items: center; justify-content: center; border: 1px solid transparent; padding: 7px 11px; border-radius: 5px; font-size: .875rem; font-weight: 650; line-height: 1.25; background: transparent; transition: background-color .15s, border-color .15s; }
 .button.quiet { color: var(--muted); }
-.button.quiet:hover { color: var(--text); background: #25353b; }
+button.button.quiet:hover { color: var(--text); background: #25353b; }
 .button.top-cta { border-color: #746547; color: var(--gold); background: #272824; }
 .button.top-cta:hover { border-color: var(--gold); }
 .button.primary { background: var(--gold); border-color: #ffdfa1; color: #211f19; }
@@ -44,7 +44,10 @@ nav { justify-self: end; }
 .supply { display: grid; grid-template-columns: clamp(8.5rem, 16.6%, 12rem) minmax(0, 1fr); gap: clamp(12px, 2.35vw, 33px); align-items: start; }
 .section-header { display: flex; align-items: center; justify-content: space-between; gap: 9px; min-height: 30px; margin-bottom: 7px; }
 .section-header h2 { display: flex; align-items: center; gap: 8px; font: 500 1.28rem/1.05 var(--serif); }
-.kingdom-grid, .basic-grid { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: clamp(6px, .8vw, 12px); }
+.university-grid, .basic-grid { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: clamp(6px, .8vw, 12px); }
+.university-grid { direction: rtl; }
+.university-grid > .game-card { direction: ltr; }
+.university-grid > .game-card:last-child { grid-column: -2 / -1; }
 .basic-grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 7px; }
 
 .action { --edge: #78968c; --paper: #e6e8cf; --foot: #dae4ca; }
@@ -60,7 +63,8 @@ nav { justify-self: end; }
   box-shadow: 0 4px 9px #030a0d9c, 0 2px 0 #060c10;
   transition: transform .15s ease, box-shadow .15s ease;
 }
-.game-card:hover { z-index: 1; transform: translateY(-3px); box-shadow: 0 7px 12px #030a0dad; }
+.game-card:hover:not(:disabled) { z-index: 1; transform: translateY(-3px); box-shadow: 0 7px 12px #030a0dad; }
+.game-card:disabled:not(.depleted) { opacity: 1; }
 .game-card.affordable, .game-card.playable { box-shadow: 0 0 0 2px #f6d992, 0 3px 14px #e4b95468; }
 .game-card.depleted { opacity: .56; }
 .supply-card { height: clamp(124px, 11.6vw, 176px); }
@@ -194,7 +198,7 @@ dialog .hint { color: var(--muted); font-size: .875rem; }
   nav .button svg { display: none; }
   .playmat { gap: 10px; padding-top: 10px; }
   .supply { grid-template-columns: minmax(0,1fr); gap: 12px; }
-  .kingdom-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .university-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .basic-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .turn-panel { flex-wrap: wrap; }
   .turn-state { justify-content: space-between; width: 100%; }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { kingdom } from '../web/cards.mjs';
-import { buy, createGame, current, endTurn, enterBuy, payDebt, play, playTreasures, resolveChoice, score, selectKingdom, upgradeGame } from '../web/game.mjs';
+import { buy, createGame, current, endTurn, enterBuy, payDebt, play, playTreasures, resolveChoice, score, selectKingdom, spendTA, upgradeGame } from '../web/game.mjs';
 
 function match(hand, ...piles) {
   const lineup = [...new Set([...piles, ...kingdom])].slice(0, 10);
@@ -18,10 +18,10 @@ function choose(state, expected, index = 0) {
 }
 
 function nextRound(state) {
-  assert(enterBuy(state));
+  if (state.phase === 'action') assert(enterBuy(state));
   assert(endTurn(state));
   state.handoff = false;
-  assert(enterBuy(state));
+  if (state.phase === 'action') assert(enterBuy(state));
   assert(endTurn(state));
   state.handoff = false;
 }
@@ -98,7 +98,7 @@ test('gain triggers for Summer Interns and Seminar Organizer, and Offsite draws 
   assert(buy(gain.state, 'interns'));
   assert(buy(gain.state, 'seminar'));
   assert.equal(gain.player.ta, 2);
-  assert.equal(gain.state.flag, gain.state.active);
+  assert.equal(gain.state.flag, 0);
 
   const recover = match(['offsite'], 'offsite');
   recover.player.discard.push('gpu');
@@ -117,7 +117,7 @@ test('Revise waits for Cleanup and can upgrade a played Action exactly one coin 
   assert(play(state, 0));
   assert.equal(state.coins, 2);
   assert.equal(state.choice, null);
-  assert(enterBuy(state));
+  assert.equal(state.phase, 'buy');
   assert(endTurn(state));
   assert.equal(state.phase, 'cleanup');
   choose(state, 'revise');
@@ -147,6 +147,7 @@ test('Study sets aside the trashed card’s coin cost; Rotation applies after th
 test('Recovered Lab Notebook can play immediately after a gain, discard, or trash', () => {
   const gained = match([], 'recovered');
   gained.state.coins = 3;
+  gained.state.buys = 2;
   assert(enterBuy(gained.state));
   assert(buy(gained.state, 'recovered'));
   choose(gained.state, 'recovered');
@@ -213,17 +214,19 @@ test('Rerun waits past a Command and replays the next non-Command while Debt blo
   const { state, player } = match(['rerun', 'triplicate', 'center', 'bench'], 'rerun', 'triplicate', 'center');
   assert(play(state, 0));
   assert(play(state, 0));
+  player.ta = 1;
   choose(state, 'triplicate', null);
-  state.actions++;
+  assert.equal(state.phase, 'action');
+  assert(spendTA(state));
   assert(play(state, 0));
   assert.equal(state.reruns, 0);
   assert.equal(state.actions, 4);
   assert(player.hand.includes('bench'));
   assert(enterBuy(state));
   state.buys = 2;
+  state.coins = 6;
   assert(buy(state, 'center'));
   assert(!buy(state, 'cpu'));
-  state.coins = 6;
   assert(payDebt(state));
   assert(buy(state, 'cpu'));
 });
@@ -262,12 +265,24 @@ test('Maintainer can reorder or discard both top cards; a permanent Manager last
   assert.equal(player.durations.length, 1);
 });
 
-test('Kingdom setup picks ten distinct piles and uses the visible selection', () => {
+test('University setup picks ten distinct piles and uses the visible selection', () => {
   const lineup = selectKingdom(() => 0);
   const state = createGame(['Alpha', 'Beta'], () => 0, lineup);
   assert.deepEqual(state.lineup, lineup);
   assert.equal(new Set(state.lineup).size, 10);
   assert.equal(kingdom.filter(id => state.supply[id] > 0).length, 10);
+});
+
+test('a turn without Actions starts in Buy and the last purchase hands off after its choices', () => {
+  const state = createGame(['Alpha', 'Beta'], () => 0.6);
+  const player = current(state);
+  assert.equal(state.phase, 'buy');
+  assert(playTreasures(state));
+  assert(buy(state, 'poster'));
+  assert.equal(state.phase, 'buy');
+  choose(state, 'freezer', null);
+  assert.equal(player.turns, 1);
+  assert.equal(state.handoff, true);
 });
 
 test('the final Journal Paper ends the match after Cleanup and scores six points', () => {
@@ -276,8 +291,6 @@ test('the final Journal Paper ends the match after Cleanup and scores six points
   state.coins = 8;
   assert(enterBuy(state));
   assert(buy(state, 'journal'));
-  assert.equal(state.phase, 'buy');
-  assert(endTurn(state));
   assert.equal(state.phase, 'finished');
   assert.equal(score(state)[0].name, 'Alpha');
   assert.equal(score(state)[0].points, 10);
@@ -313,7 +326,7 @@ test('Revise can trash a Study with no cards set aside at Cleanup', () => {
   assert(play(state, 0));
   choose(state, 'study');
   assert(play(state, 0));
-  assert(enterBuy(state));
+  assert.equal(state.phase, 'buy');
   assert(endTurn(state));
   choose(state, 'revise', state.choice.items.findIndex(item => item.id === 'study'));
   choose(state, 'upgrade', state.choice.items.findIndex(item => item.id === 'conference'));

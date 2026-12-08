@@ -16,11 +16,11 @@ The workflow runs the tests and publishes the static `dist/` build. Multiplayer 
 
 ## Match setup
 
-Each match uses ten of the twenty-one Kingdom piles. The setup screen previews the piles and the fixed ten-card starting deck, which includes seven CPU Hours. Local players or the online host can shuffle the selection before starting.
+Each match uses ten of the twenty-one University piles, displayed from highest cost to lowest, with Debt prices sorted as negative values. The setup screen previews the piles and the fixed ten-card starting deck, which includes seven CPU Hours. Local players or the online host can shuffle the selection before starting.
 
 Workshop Posters score 1 point, Conference Papers score 3, and Journal Papers score 6. An empty Journal Paper pile ends the match after the current turn. Winning labs earn Tenure.
 
-Select a card to see its exact effect and price. Debt-priced cards add Debt, paid at one coin per Debt in the Buy phase before making any further purchase. Technical Debt is a separate card pile. Exile cards still score, and the Loot pile contains eight copies of each basic Treasure.
+The game moves to Buy automatically when you have no Action you can play, and to Cleanup when you have no Buy phase moves left. Select basic Treasures in hand to play them directly, or select an affordable basic Treasure, Victory card, or Retraction pile to buy it directly. Other cards open a viewer with their effect and price. Debt-priced cards add Debt, paid at one coin per Debt in the Buy phase before making any further purchase. Technical Debt is a separate card pile. Exile cards still score, and the Loot pile contains eight copies of each basic Treasure.
 
 ## Online rooms
 

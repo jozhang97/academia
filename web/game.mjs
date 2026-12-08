@@ -14,7 +14,7 @@ const lootDeck = random => shuffle(['cpu', 'gpu', 'grant'].flatMap(id => Array(8
 export function createGame(names, random = Math.random, lineup = selectKingdom(random)) {
   if (names.length < 2 || names.length > 4) throw new RangeError('Choose 2–4 labs.');
   if (lineup.length !== 10 || new Set(lineup).size !== 10 || !lineup.every(id => kingdom.includes(id))) {
-    throw new RangeError('Choose ten distinct Kingdom piles.');
+    throw new RangeError('Choose ten distinct University piles.');
   }
   const count = names.length;
   const victory = count === 2 ? 8 : 12;
@@ -33,6 +33,7 @@ export function createGame(names, random = Math.random, lineup = selectKingdom(r
     handoff: false, log: [], queue: [],
   };
   log(state, `${current(state).name} opens the first turn.`);
+  advanceToBuyIfBlocked(state);
   return state;
 }
 
@@ -60,8 +61,12 @@ export function upgradeGame(state) {
       state.choice.kind = 'legacy-' + state.choice.kind;
     }
   }
-  if (!Object.hasOwn(state.supply, 'tips')) return state;
+  if (Object.hasOwn(state.supply, 'tips')) upgradeCardIds(state);
+  advanceToBuyIfBlocked(state);
+  return state;
+}
 
+function upgradeCardIds(state) {
   for (const [old, replacement] of Object.entries(oldCards)) {
     state.supply[replacement] = state.supply[old];
     delete state.supply[old];
@@ -81,7 +86,6 @@ export function upgradeGame(state) {
     if (item.pile) item.pile = newCardId(item.pile);
     if (item.label) item.label = updateCardNames(item.label);
   }
-  return state;
 }
 
 export const decisionSeat = state => state.choice?.seat ?? state.active;
@@ -321,6 +325,19 @@ function staysInPlay(duration) {
 }
 
 function runQueue(state) {
+  const startingPlayer = current(state);
+  const startingTurn = startingPlayer.turns;
+  while (true) {
+    resolveQueue(state);
+    advanceToBuyIfBlocked(state);
+    if (state.phase !== 'buy' || state.choice || hasBuyMove(state)) return;
+    // An entire round can pass without a legal move if every deck is stalled.
+    if (current(state) === startingPlayer && startingPlayer.turns !== startingTurn) return;
+    startCleanup(state);
+  }
+}
+
+function resolveQueue(state) {
   while (!state.choice && state.queue.length) {
     const player = current(state);
     const [job, value, extra] = state.queue.shift();
@@ -514,6 +531,13 @@ function turnReady(state) {
   return !state.handoff && !state.choice && ['action', 'buy'].includes(state.phase);
 }
 
+function advanceToBuyIfBlocked(state) {
+  if (state.phase !== 'action' || state.choice || state.queue.length) return;
+  const player = current(state);
+  if ((state.actions > 0 || player.ta > 0) && player.hand.some(isAction)) return;
+  state.phase = 'buy';
+}
+
 export function canPlay(state, id) {
   if (!turnReady(state)) return false;
   return state.phase === 'action' ? state.actions > 0 && isAction(id) : cards[id]?.type === 'Treasure';
@@ -539,6 +563,7 @@ export function playTreasures(state) {
 export function enterBuy(state) {
   if (!turnReady(state) || state.phase !== 'action') return false;
   state.phase = 'buy';
+  runQueue(state);
   return true;
 }
 
@@ -557,13 +582,26 @@ export function payDebt(state) {
   state.coins -= amount;
   player.owed -= amount;
   log(state, `${player.name} pays ${amount} Debt.`);
+  runQueue(state);
   return true;
 }
 
 export function canBuy(state, id) {
   if (!turnReady(state) || state.phase !== 'buy' || !state.buys || current(state).owed) return false;
+  return canAfford(state, id);
+}
+
+function canAfford(state, id) {
   if (Object.hasOwn(projects, id)) return state.coins >= projects[id].cost && !current(state).projects.includes(id);
   return pileCount(state, id) > 0 && state.coins >= cards[topCard(state, id)].cost;
+}
+
+function hasBuyMove(state) {
+  const { hand, owed } = current(state);
+  if (owed && state.coins > 0) return true;
+  if (hand.some(id => id === 'double' || ((state.buys > 0 || owed > 0) && cards[id].type === 'Treasure'))) return true;
+  return state.buys > 0 && !owed &&
+    [...supplyPiles(state), ...Object.keys(projects)].some(id => canAfford(state, id));
 }
 
 export function buy(state, id) {
@@ -586,10 +624,14 @@ export function buy(state, id) {
 
 export function endTurn(state) {
   if (!turnReady(state) || state.phase !== 'buy') return false;
-  state.phase = 'cleanup';
-  enqueue(state, ...Array.from({ length: state.revisions }, () => ['revise']), ['cleanup']);
+  startCleanup(state);
   runQueue(state);
   return true;
+}
+
+function startCleanup(state) {
+  state.phase = 'cleanup';
+  enqueue(state, ...Array.from({ length: state.revisions }, () => ['revise']), ['cleanup']);
 }
 
 function finishTurn(state) {
@@ -631,12 +673,12 @@ function finishTurn(state) {
 }
 
 export function score(state) {
-  return state.players.map(player => {
+  return state.players.map((player, seat) => {
     const owned = [
       ...player.deck, ...player.hand, ...player.discard, ...player.play, ...player.exile,
       ...player.durations.flatMap(duration => [duration.id, ...duration.packets]),
     ];
     const points = owned.reduce((sum, id) => sum + (['Victory', 'Penalty'].includes(cards[id].type) ? cards[id].value : 0), 0);
-    return { name: player.name, points, turns: player.turns };
+    return { seat, name: player.name, points, turns: player.turns };
   }).sort((a, b) => b.points - a.points || a.turns - b.turns);
 }
