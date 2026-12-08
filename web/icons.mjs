@@ -1,0 +1,38 @@
+const shapes = {
+  flask: '<path d="M9 3h6m-5 0v7l-5 8a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-8V3M8 15h8m-4 2h.01m3 2h.01"/>',
+  microscope: '<path d="m11 4 5 3-5 7-5-3zM13 5l1-2 3 2-1 2m-8 6-1 2m7-5a6 6 0 1 1-5 10M4 21h16M4 17h7"/>',
+  pipette: '<path d="m14 5 5 5m-2-7 4 4-3 4-2-1-8 8-4 2 2-4 8-8-1-2z"/>',
+  chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/>',
+  coins: '<ellipse cx="9" cy="6" rx="6" ry="3"/><path d="M3 6v8c0 2 3 3 6 3m-6-7c0 2 3 3 6 3m6-7v3m-5 5v5c0 1 3 2 5 2s6-1 6-2v-5"/><ellipse cx="15.5" cy="13.5" rx="5.5" ry="2.5"/>',
+  document: '<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>',
+  award: '<circle cx="12" cy="9" r="5"/><path d="m8 13-2 8 6-3 6 3-2-8m-4-6 1 2-1 2-1-2z"/>',
+  cap: '<path d="m2 9 10-5 10 5-10 5zM6 11v6c4 3 8 3 12 0v-6m4-2v7"/>',
+  warning: '<path d="m12 3 10 17H2zM12 9v5m0 3h.01"/>',
+  columns: '<path d="m3 8 9-5 9 5zM5 11v7m5-7v7m4-7v7m5-7v7M3 21h18"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5zm9 9-9 5-9-5m18 4-9 5-9-5"/>',
+  pulse: '<path d="M2 13h5l3-7 4 12 3-7h5"/>',
+  archive: '<path d="M4 9h16v11H4zM3 4h18v5H3zm6 9h6"/>',
+  nodes: '<circle cx="5" cy="6" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="12" cy="13" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="19" cy="19" r="2"/><path d="m7 8 3 3m4 0 3-4m-7 8-2 3m6-3 3 2"/>',
+  megaphone: '<path d="M3 10v5h5l11 4V6L8 10zm5 0v5m-2 0 2 5h3l-2-4m13-5v3"/>',
+  edit: '<path d="M12 5H5v15h15v-7M10 15l1-4 7-7a2 2 0 0 1 3 3l-7 7z"/>',
+  people: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m2-15a3 3 0 0 1 0 6m0 3a5 5 0 0 1 4 5v1"/>',
+  mountain: '<path d="m2 20 8-14 5 8 2-4 5 10zM7 12l3 2 2-3"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  snow: '<path d="M12 2v20M3 7l18 10M3 17 21 7M9 4l3 3 3-3M9 20l3-3 3 3"/>',
+  bench: '<path d="M3 9h18v4H3zm3 4v7m12-7v7M7 6h10"/>',
+  book: '<path d="M4 4h6c1 0 2 1 2 2v14c0-1-1-2-2-2H4zm16 0h-6c-1 0-2 1-2 2v14c0-1 1-2 2-2h6z"/>',
+  code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18"/>',
+  person: '<circle cx="12" cy="7" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',
+  rotate: '<path d="M3 12a9 9 0 1 1 2 6m-2-6V6m0 6h6"/>',
+  seat: '<path d="M6 4h12v10H6zm-2 9v5h16v-5M7 18v3m10-3v3"/>',
+  bolt: '<path d="m13 2-8 12h6l-1 8 9-12h-6z"/>',
+  bag: '<path d="M5 8h14l2 13H3zm4 1V6a3 3 0 0 1 6 0v3"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  trash: '<path d="M3 6h18m-13 0V3h8v3m-11 0 1 15h12l1-15m-9 4v7m4-7v7"/>',
+  cards: '<rect x="7" y="5" width="13" height="16" rx="2"/><path d="m4 17-2-12 12-3"/>',
+};
+
+export function icon(name, size = 20) {
+  return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">${shapes[name]}</svg>`;
+}

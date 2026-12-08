@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10141d">
+  <meta name="description" content="A research-lab deck-building game for two to four players.">
+  <title>Academia · A lab deck-builder</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <h1 class="brand"><span id="brand-mark" class="brand-mark"></span>Academia</h1>
+      <div id="round" class="round"></div>
+      <nav aria-label="Game menu">
+        <button id="rules-button" class="button quiet" data-do="rules"></button>
+        <button id="online-button" class="button top-cta" data-do="online">Multiplayer</button>
+        <button id="new-button" class="button top-cta" data-do="new"></button>
+      </nav>
+    </div>
+  </header>
+  <main id="board" class="board" aria-label="Game board"></main>
+  <dialog id="dialog" aria-labelledby="dialog-title"><div id="dialog-body"></div></dialog>
+  <p class="sr-only" id="announcement" aria-live="polite"></p>
+</body>
+</html>
