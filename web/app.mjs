@@ -522,6 +522,13 @@ document.addEventListener('click', event => {
   }
 });
 
+dialog.addEventListener('click', event => {
+  if (modalKind !== 'detail' || event.target !== dialog) return;
+  const { left, right, top, bottom } = dialog.getBoundingClientRect();
+  const { clientX, clientY } = event;
+  if (clientX < left || clientX > right || clientY < top || clientY > bottom) dismissModal();
+});
+
 dialog.addEventListener('cancel', event => {
   event.preventDefault();
   if (modalKind === 'choice' || modalKind === 'handoff' || (modalKind === 'new' && !localStarted) || (modalKind === 'online' && online && !online.view?.game)) return;
