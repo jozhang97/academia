@@ -130,11 +130,11 @@ function render() {
   </button>`).join('');
   const topDiscard = viewer.discard.at(-1);
   const piles = hidden ? '' : `
-    <button type="button" class="pile deck-pile ${viewer.deck.length ? '' : 'empty'}" data-do="board-cards" aria-label="Deck, ${viewer.deck.length} cards. Show deck and discard">
-      ${viewer.deck.length ? `<span class="card-back">${icon('microscope', 30)}</span>` : ''}<span class="pile-count">${viewer.deck.length}</span><span class="pile-label">Deck</span>
-    </button>
     <button type="button" class="pile discard-pile ${topDiscard ? typeClass(cards[topDiscard]) : 'empty'}" data-do="board-cards" aria-label="Discard pile, ${viewer.discard.length} cards. Show deck and discard">
       ${topDiscard ? `<span class="game-card pile-face">${cardFace(topDiscard, cards[topDiscard], { cost: null })}</span>` : ''}<span class="pile-count">${viewer.discard.length}</span><span class="pile-label">Discard</span>
+    </button>
+    <button type="button" class="pile deck-pile ${viewer.deck.length ? '' : 'empty'}" data-do="board-cards" aria-label="Deck, ${viewer.deck.length} cards. Show deck and discard">
+      ${viewer.deck.length ? `<span class="card-back">${icon('microscope', 30)}</span>` : ''}<span class="pile-count">${viewer.deck.length}</span><span class="pile-label">Deck</span>
     </button>
     <div class="pile-links">
       ${button('trash', `${icon('trash', 15)} Trash <span class="count">${game.trash.length}</span>`, 'quiet small')}
