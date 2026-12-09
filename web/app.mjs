@@ -295,7 +295,7 @@ function showCard(where, index) {
   else if (game.phase === 'buy' && player.owed) status = 'Pay your outstanding Debt before buying.';
   else if (game.phase === 'buy') status = game.buys ? `You need ${card.cost - game.coins} more coins.` : 'You have no Buys remaining.';
   openModal('detail', card.name, `${isDebtPile ? `<p>${technicalDebtHelp}</p>` : ''}<div class="card-detail">${art(id, 'detail-art')}
-    <p>${card.text}</p>${card.source ? `<small>${card.source}${card.credit ? ' · ' + card.credit : ''}</small>` : ''}</div>
+    <p>${card.text}</p>${card.credit ? `<small>${card.credit}</small>` : ''}</div>
     ${status ? `<p class="hint">${status}</p>` : ''}${action}`,
   { label: (isDebtPile ? 'Technical Debt' : card.type ?? 'Project') + (card.cost === null ? '' : ` · ${cardPrice(card)}`) });
 }
