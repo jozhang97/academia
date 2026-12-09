@@ -40,6 +40,11 @@ test('Double-Billed Grant and a Victory purchase can each trash a card in Buy', 
   const { state, player } = match(['double', 'gpu', 'freezer']);
   assert(enterBuy(state));
   assert(playTreasures(state));
+  assert.deepEqual(player.hand, ['double', 'freezer']);
+  assert.equal(state.coins, 2);
+  player.hand.push(...player.play.splice(0));
+  state.coins = 0;
+  assert(play(state, 0));
   choose(state, 'double');
   assert.equal(state.coins, 5);
   assert.equal(state.buys, 2);

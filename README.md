@@ -20,7 +20,7 @@ Each match uses ten of the twenty-one University piles, displayed from highest c
 
 Workshop Posters score 1 point, Conference Papers score 3, and Journal Papers score 6. An empty Journal Paper pile ends the match after the current turn. Winning labs earn Tenure.
 
-The game moves to Buy automatically when you have no Action you can play, and to Cleanup when you have no Buy phase moves left. Select basic Treasures in hand to play them directly, or select an affordable basic Treasure, Victory card, or Retraction pile to buy it directly. Other cards open a viewer with their effect and price. Debt-priced cards add Debt, paid at one coin per Debt in the Buy phase before making any further purchase. Technical Debt is a separate card pile. Exile cards still score, and the Loot pile contains eight copies of each basic Treasure.
+The game moves to Buy automatically when you have no Action you can play, and to Cleanup when you have no Buy phase moves left. Cards you can play or buy have a green border: click one to play or buy it. Click any other card, right-click or long-press any card, or focus it and press I, to read its effect and price. Play all Treasures skips Double-Billed Grant, which you play by hand. Debt-priced cards add Debt, paid at one coin per Debt in the Buy phase before making any further purchase. Technical Debt is a separate card pile. Exile cards still score, and the Loot pile contains eight copies of each basic Treasure.
 
 ## Online rooms
 

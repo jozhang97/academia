@@ -362,8 +362,7 @@ function resolveQueue(state) {
         select(state, 'freezer', handOptions(state).filter(({ id }) => id === 'freezer'), 'Keep my Freezers');
         break;
       case 'autoTreasure': {
-        const preferred = player.hand.indexOf('double');
-        const index = preferred >= 0 ? preferred : player.hand.findIndex(id => cards[id].type === 'Treasure');
+        const index = player.hand.findIndex(autoPlayable);
         if (index >= 0) {
           enqueue(state, ['autoTreasure']);
           playPhysical(state, player.hand.splice(index, 1)[0]);
@@ -553,8 +552,11 @@ export function play(state, index) {
   return true;
 }
 
+// Double-Billed Grant asks for a choice, so it is left for the player to play by hand.
+export const autoPlayable = id => cards[id]?.type === 'Treasure' && id !== 'double';
+
 export function playTreasures(state) {
-  if (!turnReady(state) || state.phase !== 'buy' || !current(state).hand.some(id => cards[id].type === 'Treasure')) return false;
+  if (!turnReady(state) || state.phase !== 'buy' || !current(state).hand.some(autoPlayable)) return false;
   enqueue(state, ['autoTreasure']);
   runQueue(state);
   return true;

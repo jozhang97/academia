@@ -69,6 +69,7 @@ export function viewRoom(room, seat, onlineSeats) {
   return {
     seat, revision: room.revision, game: view, lineup: room.lineup,
     seats: room.seats.map(({ name }, index) => ({ name, connected: onlineSeats.has(index) })),
+    points: game ? score(game).reduce((points, lab) => { points[lab.seat] = lab.points; return points; }, []) : null,
     standings: game?.phase === 'finished' ? score(game) : null,
   };
 }

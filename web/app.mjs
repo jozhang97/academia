@@ -1,10 +1,11 @@
 import { cards, projects, startingDeck } from './cards.mjs';
 import {
-  buy, canBuy, canPlay, choiceTitles, createGame, current, decisionSeat, emptyPiles, endTurn, enterBuy,
+  autoPlayable, buy, canBuy, canPlay, choiceTitles, createGame, current, decisionSeat, emptyPiles, endTurn, enterBuy,
   pileCount, play, playTreasures, resolveChoice, payDebt, score, selectKingdom, spendTA, topCard, upgradeGame,
 } from './game.mjs';
 import { icon } from './icons.mjs';
 import { validId } from './room.mjs';
+import { isMuted, setMuted, sound } from './sound.mjs';
 
 const storageKey = 'academia-match-v1';
 const board = document.querySelector('#board');
@@ -20,6 +21,10 @@ let game;
 let online = null;
 const onlineButton = document.querySelector('#online-button');
 const newButton = document.querySelector('#new-button');
+const soundButton = document.querySelector('#sound-button');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let playedBefore = { key: '', counts: new Map() };
+let pendingEffect = null;
 
 try { game = JSON.parse(localStorage.getItem(storageKey)); } catch { /* Continue with a fresh game. */ }
 const hasSavedMatch = Boolean(game);
@@ -50,7 +55,6 @@ const cardPrice = card => card.debtCost ? `${card.debtCost} Debt` : `${card.cost
 const technicalDebtHelp = 'Technical Debt is a shared supply pile. When you play Hype Cycle, each rival gains the top card in turn. You can play Technical Debt cards from your hand during the Action phase. Each one uses an Action.';
 const sortCost = ({ cost, debtCost }) => debtCost === undefined ? cost : -debtCost;
 const universityOrder = lineup => [...lineup].sort((a, b) => sortCost(cards[b]) - sortCost(cards[a]));
-const hasSimpleValue = id => ['cpu', 'gpu', 'grant'].includes(id) || ['Victory', 'Penalty'].includes(cards[id]?.type);
 
 function cardFace(id, card, { count, cost = card.cost, typeLabel = card.type } = {}) {
   const value = ['Victory', 'Penalty'].includes(card.type) ? `${card.value === -1 ? '−1' : card.value} VP`
@@ -73,17 +77,13 @@ function supplyCard(pile, compact = false) {
   const value = card.type === 'Treasure' && card.value ? `, worth ${card.value} coins`
     : ['Victory', 'Penalty'].includes(card.type) ? `, worth ${card.value} points` : '';
   const pileLabel = pile === 'debt' && id ? ', Technical Debt' : '';
-  const control = hasSimpleValue(id)
-    ? (available ? 'data-do="purchase"' : 'disabled')
-    : 'data-do="supply"';
   return `<button class="game-card supply-card ${typeClass(card)} ${compact ? 'compact' : ''} ${count === 0 ? 'depleted' : ''} ${available ? 'affordable' : ''}"
-    ${control} data-id="${pile}" aria-label="${card.name}${pileLabel}, costs ${cardPrice(card)}${value}, ${count} left${available ? ', available to buy' : ''}">
+    ${available ? 'data-do="purchase"' : 'aria-disabled="true"'} aria-keyshortcuts="i" data-detail="supply" data-id="${pile}" aria-label="${card.name}${pileLabel}, costs ${cardPrice(card)}${value}, ${count} left${available ? ', available to buy' : ''}">
     ${cardFace(id, card, { count, typeLabel: pile === 'debt' && id ? 'Technical Debt' : card.type })}
   </button>`;
 }
 
 function render() {
-  const logOpen = board.querySelector('.log')?.open ?? true;
   const player = current(game);
   const viewer = viewingLab();
   const phase = game.phase;
@@ -97,48 +97,68 @@ function render() {
   const stats = [
     ['bolt', game.actions, 'Action'], ['bag', game.buys, 'Buy'], ['coins', game.coins, 'Coin'],
   ];
+  const points = online?.view?.points ?? score(game).reduce((all, lab) => { all[lab.seat] = lab.points; return all; }, []);
   const players = game.players.map((lab, index) => `<li class="lab ${index === game.active && !finished ? 'current' : ''}">
     <span class="lab-mark" style="--lab-color:${labColors[index]}">${icon(index % 2 ? 'flask' : 'microscope', 17)}</span>
     <span class="lab-name">${escape(lab.name)} <small>${lab.ta} TA ${lab.ta === 1 ? 'hour' : 'hours'}${lab.owed ? ` · ${lab.owed} Debt` : ''}</small></span>
     ${game.flag === index ? `<span class="chair-mark" aria-label="Holds the Good Office Chair" title="Holds the Good Office Chair">${icon('seat', 17)}</span>` : ''}
-    ${index === game.active && !finished ? '<span class="current-label">Current</span>' : ''}
+    <span class="lab-points" aria-label="${points[index] ?? 0} victory points"><strong>${points[index] ?? 0}</strong> VP</span>
   </li>`).join('');
   const hand = hidden ? '' : viewer.hand.map((id, index) => {
     const card = cards[id];
     const playable = yourTurn && canPlay(game, id);
-    const control = hasSimpleValue(id)
-      ? (playable ? 'data-do="play"' : 'disabled')
-      : 'data-do="hand"';
-    return `<button class="game-card hand-card ${typeClass(card)} ${playable ? 'playable' : ''}" ${control} data-id="${index}" aria-label="${card.name}${playable ? ', playable' : ''}">
+    return `<button class="game-card hand-card ${typeClass(card)} ${playable ? 'playable' : ''}" ${playable ? 'data-do="play"' : 'aria-disabled="true"'} aria-keyshortcuts="i" data-detail="hand" data-id="${index}" aria-label="${card.name}${playable ? ', playable' : ''}">
       ${cardFace(id, card, { cost: null })}
     </button>`;
   }).join('');
-  const projectsHtml = Object.entries(projects).map(([id, project]) => `<button class="project ${yourTurn && canBuy(game, id) ? 'affordable' : ''}" data-do="project" data-id="${id}">
+  const projectsHtml = Object.entries(projects).map(([id, project]) => {
+    const available = yourTurn && canBuy(game, id);
+    return `<button class="project ${available ? 'affordable' : ''}" ${available ? 'data-do="purchase"' : 'aria-disabled="true"'} aria-keyshortcuts="i" data-detail="project" data-id="${id}">
     ${art(id, 'project-art')}<span>${project.name}</span>
     ${viewer.projects.includes(id) ? '<span class="owned">Owned</span>' : `<span class="cost" aria-label="${project.cost} coins">${project.cost}</span>`}
-  </button>`).join('');
+  </button>`;
+  }).join('');
   const playedCards = hidden ? [] : [...player.play, ...player.durations.map(({ id }) => id)];
+  const playedCounts = new Map();
+  for (const id of playedCards) playedCounts.set(id, (playedCounts.get(id) ?? 0) + 1);
+  const playKey = `${game.active}:${player.turns}`;
+  const earlier = playedBefore.key === playKey ? playedBefore.counts : new Map();
+  if (!hidden) playedBefore = { key: playKey, counts: playedCounts };
+  const played = [...playedCounts].map(([id, count]) => `<button type="button" class="game-card played-card ${typeClass(cards[id])} ${count > (earlier.get(id) ?? 0) ? 'fresh' : ''} ${count > 1 ? 'stacked' : ''}"
+    aria-keyshortcuts="i" data-detail="played" data-id="${id}" aria-label="${cards[id].name}${count > 1 ? `, ${count} copies` : ''} in play" title="${cards[id].name}">
+    ${cardFace(id, cards[id], { cost: null })}${count > 1 ? `<span class="played-count">×${count}</span>` : ''}
+  </button>`).join('');
+  const topDiscard = viewer.discard.at(-1);
+  const piles = hidden ? '' : `
+    <button type="button" class="pile deck-pile ${viewer.deck.length ? '' : 'empty'}" data-do="board-cards" aria-label="Deck, ${viewer.deck.length} cards. Show deck and discard">
+      ${viewer.deck.length ? `<span class="card-back">${icon('microscope', 30)}</span>` : ''}<span class="pile-count">${viewer.deck.length}</span><span class="pile-label">Deck</span>
+    </button>
+    <button type="button" class="pile discard-pile ${topDiscard ? typeClass(cards[topDiscard]) : 'empty'}" data-do="board-cards" aria-label="Discard pile, ${viewer.discard.length} cards. Show deck and discard">
+      ${topDiscard ? `<span class="game-card pile-face">${cardFace(topDiscard, cards[topDiscard], { cost: null })}</span>` : ''}<span class="pile-count">${viewer.discard.length}</span><span class="pile-label">Discard</span>
+    </button>
+    <div class="pile-links">
+      ${button('trash', `${icon('trash', 15)} Trash <span class="count">${game.trash.length}</span>`, 'quiet small')}
+      ${viewer.exile.length ? button('board-cards', `Exile <span class="count">${viewer.exile.length}</span>`, 'quiet small') : ''}
+    </div>`;
   const phaseHelp = finished ? 'See the final standings.'
     : online && online.status !== 'ready' ? 'Reconnecting to the room…'
     : online && !yourTurn ? `Waiting for ${escape(game.players[game.decisionSeat ?? game.active].name)}.` : phase === 'cleanup' ? 'Resolve Cleanup effects.' : inBuy ? 'Play Treasures, then buy from the supply.' : 'Play an Action card or move to Buy.';
+  const clickHelp = finished || !yourTurn ? '' : 'Click a green card to play or buy it. Right-click, long-press, or press I on any card for details.';
   board.innerHTML = `
     <div class="playmat">
       <div class="supply">
-        <section class="basic-piles" aria-labelledby="basic-heading">
-          <div class="section-header"><h2 id="basic-heading">Basic supply</h2></div>
+        <section class="basic-piles" aria-label="Basic supply">
           <div class="basic-grid">${['journal', 'grant', 'conference', 'gpu', 'poster', 'cpu', 'retraction', 'debt'].map(id => supplyCard(id, true)).join('')}</div>
         </section>
-        <section class="university-piles" aria-labelledby="university-heading">
-          <div class="section-header"><h2 id="university-heading">University</h2>${button('trash', `${icon('trash', 15)} Trash <span class="count">${game.trash.length}</span>`, 'quiet small')}</div>
+        <section class="university-piles" aria-label="University">
           <div class="university-grid">${universityOrder(game.lineup).map(id => supplyCard(id)).join('')}</div>
         </section>
       </div>
-      <section class="play-area" aria-label="Cards in play">
-        <span>In play</span>
-        <div class="played-cards">${playedCards.length ? playedCards.map(id =>
-          hasSimpleValue(id)
-            ? `<span class="button quiet played-card">${art(id, 'project-art')} ${cards[id].name}</span>`
-            : button('played', `${art(id, 'project-art')} ${cards[id].name}`, 'quiet played-card', `data-id="${id}"`)).join('') : '<small>No cards played</small>'}</div>
+      <div class="your-area">
+      <section class="piles" aria-label="Your deck and discard pile">${piles}</section>
+      <div class="table-row">
+      <section class="play-area ${played ? '' : 'empty'}" aria-label="Cards in play">
+        <div class="played-cards">${played}</div>
       </section>
       <section class="turn-panel" aria-label="Turn controls">
         <div class="turn-state">
@@ -153,24 +173,25 @@ function render() {
         <div class="turn-buttons">
           ${finished ? button('scores', 'View standings', 'primary')
             : online && !yourTurn ? button('online', online.status === 'ready' ? 'Waiting for turn' : 'Connection status', 'quiet') : inBuy
-            ? button('treasures', 'Play all Treasures', 'soft', !player.hand.some(id => cards[id].type === 'Treasure') ? 'disabled' : '') +
+            ? button('treasures', 'Play all Treasures', 'soft', !player.hand.some(autoPlayable) ? 'disabled' : '') +
               (player.owed ? button('pay-debt', `Pay Debt (${player.owed})`, 'soft', game.coins ? '' : 'disabled') : '') +
               button('end', 'End turn', 'primary')
             : (player.ta ? button('ta', `Spend TA Hour <span class="count">${player.ta}</span>`, 'soft') : '') +
               button('buy-phase', 'Go to Buy phase', 'primary')}
         </div>
       </section>
-      <section class="hand" aria-labelledby="hand-heading">
-        <div class="section-header"><h2 id="hand-heading">${hidden ? 'Hand' : 'Your hand'}${hidden ? '' : ` <span class="count">${viewer.hand.length}</span>`}</h2>
-        ${hidden ? '' : button('board-cards', `${icon('cards', 16)} Deck ${viewer.deck.length} · Discard ${viewer.discard.length}${viewer.exile.length ? ` · Exile ${viewer.exile.length}` : ''}`, 'quiet small')}</div>
+      </div>
+      <section class="hand" aria-label="Your hand, ${hidden ? 'hidden' : `${viewer.hand.length} cards`}">
         <div class="hand-grid">${hand || `<p class="empty-note">${hidden ? 'Hand hidden.' : 'No cards in hand.'}</p>`}</div>
       </section>
+      </div>
     </div>
     <aside class="sidebar" aria-label="Match status">
       <section class="panel match-panel">
-        <div class="match-status"><span>${finished ? 'Final results' : 'Current turn'}</span><span>${emptyPiles(game).length}/3 piles empty</span></div>
+        <div class="match-status"><span>${finished ? 'Final results' : 'Current turn'}</span>${emptyPiles(game).length ? `<span>${emptyPiles(game).length}/3 piles empty</span>` : ''}</div>
         <h2>${finished ? 'Match complete' : escape(player.name) + '’s turn'}</h2>
         <p class="phase-help">${phaseHelp}</p>
+        ${clickHelp ? `<p class="phase-help click-help">${clickHelp}</p>` : ''}
         ${game.lineup.includes('auction') ? `<p class="phase-help">Loot pile · ${game.loot.length} Treasures left</p>` : ''}
       </section>
       <section class="panel labs-panel"><div class="panel-header"><h2>Labs</h2><span>${game.players.length} players</span></div>
@@ -180,8 +201,10 @@ function render() {
         ${projectsHtml}
         <button class="project flag" data-do="flag"><span class="project-icon">${icon('seat', 17)}</span><span>The Good Office Chair<small>${game.flag === null ? 'Unclaimed' : escape(game.players[game.flag].name)}</small></span></button>
       </section>
-      <details class="panel log" ${logOpen ? 'open' : ''}><summary>Turn log</summary><ol>${game.log.map(line => `<li>${escape(line)}</li>`).join('')}</ol></details>
+      <section class="panel log" aria-labelledby="log-heading"><h2 id="log-heading">Turn log</h2><ol>${[...game.log].reverse().map(line => `<li>${escape(line)}</li>`).join('')}</ol></section>
     </aside>`;
+  const logList = board.querySelector('.log ol');
+  if (logList) logList.scrollTop = logList.scrollHeight;
 }
 
 function openModal(kind, title, content, { close = true, label = '' } = {}) {
@@ -322,7 +345,11 @@ async function connectOnline({ id, resume, name }) {
         const prior = session.view;
         session.view = view;
         if (view.game) game = view.game;
+        const ownMove = pendingEffect && view.game && view.revision !== pendingEffect.revision;
+        if (!ownMove && view.game && prior?.game && decisionSeat(view.game) === view.seat && decisionSeat(prior.game) !== view.seat) sound('turn');
+        else if (!ownMove && view.game?.phase === 'finished' && prior?.game && prior.game.phase !== 'finished') sound('finish');
         render();
+        runPendingEffect(view);
         if (!view.game) {
           if (modalKind === 'online') showOnline();
         } else if (!prior?.game || prior.revision !== view.revision) {
@@ -369,6 +396,7 @@ async function connectOnline({ id, resume, name }) {
 function leaveOnline() {
   const session = online;
   online = null;
+  pendingEffect = null;
   session?.transport?.close();
   const url = new URL(location.href);
   url.searchParams.delete('room');
@@ -394,16 +422,73 @@ async function copyInvite() {
   }
 }
 
-function takeMove(command, value, localMove) {
+// effect gives sound and motion feedback. Online it waits for the host's next revision,
+// so a move the host rejects makes no sound and the effect sees the updated game.
+function takeMove(command, value, localMove, effect = () => moveSound(command)) {
   if (!online) {
     const before = decisionSeat(game);
     const changed = localMove();
     if (changed && before !== decisionSeat(game)) game.handoff = true;
-    return commit(changed);
+    commit(changed);
+    if (changed) effect();
+    return;
   }
   if (!canInteract()) return;
-  const sent = online.transport?.move(command, value, online.view.revision);
-  if (!sent) announcement.textContent = 'The move could not be sent. Try again when connected.';
+  const revision = online.view.revision;
+  pendingEffect = { revision, effect, expires: Date.now() + 3000 };
+  const sent = online.transport?.move(command, value, revision);
+  if (!sent) {
+    if (pendingEffect?.revision === revision) pendingEffect = null;
+    announcement.textContent = 'The move could not be sent. Try again when connected.';
+  }
+}
+
+function runPendingEffect(view) {
+  if (!pendingEffect || !view.game || view.revision === pendingEffect.revision) return;
+  const { effect, expires } = pendingEffect;
+  pendingEffect = null;
+  if (Date.now() <= expires) effect();
+}
+
+// The board re-renders on a move, so the source's position is measured before the move.
+function flyToDeck(source, from) {
+  if (!source || reducedMotion.matches) return;
+  const target = board.querySelector('.discard-pile') ?? board.querySelector('.hand');
+  if (!from.width || !target) return;
+  const to = target.getBoundingClientRect();
+  const ghost = source.cloneNode(true);
+  ghost.removeAttribute('data-do');
+  ghost.removeAttribute('data-detail');
+  ghost.classList.add('flying-card');
+  ghost.setAttribute('aria-hidden', 'true');
+  Object.assign(ghost.style, { left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+  document.body.append(ghost);
+  const dx = to.left + to.width / 2 - (from.left + from.width / 2);
+  const dy = to.top + to.height / 2 - (from.top + from.height / 2);
+  ghost.animate([
+    { transform: 'translate(0, 0) scale(1)', opacity: 1 },
+    { transform: 'translate(0, -14px) scale(1.12)', opacity: 1, offset: .2 },
+    { transform: `translate(${dx}px, ${dy}px) scale(.22) rotate(8deg)`, opacity: .2 },
+  ], { duration: 620, easing: 'cubic-bezier(.45, 0, .3, 1)' }).finished.finally(() => ghost.remove());
+  target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 260, delay: 560 });
+}
+
+function moveSound(action, id, coinsBefore) {
+  if (game.phase === 'finished') return sound('finish');
+  switch (action) {
+    case 'play': return cards[id]?.type === 'Treasure' ? sound('coin') : sound('card');
+    case 'treasures': return sound('coin', Math.max(1, game.coins - coinsBefore));
+    case 'purchase': return sound('buy');
+    case 'pay-debt': return sound('coin');
+    case 'end': return sound('end');
+    default: return sound('choice');
+  }
+}
+
+function renderSoundButton() {
+  soundButton.innerHTML = `${icon(isMuted() ? 'mute' : 'volume', 17)} <span class="sound-label">Sound</span>`;
+  soundButton.setAttribute('aria-pressed', String(!isMuted()));
+  soundButton.title = isMuted() ? 'Turn sound on' : 'Turn sound off';
 }
 
 function setupPreview(lineup, shuffleAction) {
@@ -467,9 +552,50 @@ function commit(changed) {
   announcement.textContent = `${current(game).name}, ${game.phase} phase. ${game.actions} actions, ${game.buys} buys, ${game.coins} coins.`;
 }
 
+const detailTarget = target => {
+  const card = target?.closest?.('[data-detail]');
+  return card && board.contains(card) ? card : null;
+};
+const showDetail = card => showCard(card.dataset.detail, card.dataset.id);
+
+// A touch held on a card opens its details. The click that follows the release would land on
+// the new dialog and close it, so it is swallowed before any other listener sees it.
+let press = null;
+let pressShown = false;
+document.addEventListener('pointerdown', event => {
+  pressShown = false;
+  clearTimeout(press?.timer);
+  press = null;
+  const card = event.pointerType === 'touch' && detailTarget(event.target);
+  if (!card) return;
+  press = { x: event.clientX, y: event.clientY, timer: setTimeout(() => { pressShown = true; showDetail(card); }, 500) };
+});
+document.addEventListener('pointermove', event => {
+  if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) clearTimeout(press.timer);
+});
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => clearTimeout(press?.timer));
+document.addEventListener('click', event => {
+  if (!pressShown) return;
+  pressShown = false;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
+
+document.addEventListener('keydown', event => {
+  if (event.key !== 'i' || event.ctrlKey || event.metaKey || event.altKey) return;
+  const card = detailTarget(document.activeElement);
+  if (!card) return;
+  event.preventDefault();
+  showDetail(card);
+});
+
 document.addEventListener('click', event => {
   const control = event.target.closest('[data-do]');
-  if (!control) return;
+  if (!control) {
+    const card = detailTarget(event.target);
+    if (card) showDetail(card);
+    return;
+  }
   const { do: action, id } = control.dataset;
   switch (action) {
     case 'new': setupLineup = selectKingdom(); showSetup(); break;
@@ -486,7 +612,7 @@ document.addEventListener('click', event => {
     case 'online-leave': leaveOnline(); break;
     case 'online-remove': online?.transport?.remove?.(Number(id)); break;
     case 'rules': showRules(); break;
-    case 'hand': case 'project': case 'supply': case 'played': showCard(action, id); break;
+    case 'sound': setMuted(!isMuted()); renderSoundButton(); if (!isMuted()) sound('choice'); break;
     case 'flag':
       openModal('detail', 'The Good Office Chair',
         '<p>Whoever gains or trashes a Seminar Organizer takes the Chair. Its holder draws one extra card at Cleanup.</p>' +
@@ -508,18 +634,42 @@ document.addEventListener('click', event => {
       break;
     }
     case 'close': dismissModal(); break;
-    case 'play': takeMove(action, Number(id), () => play(game, Number(id))); break;
-    case 'purchase': takeMove(action, id, () => buy(game, id)); break;
+    case 'play': {
+      const card = viewingLab().hand[Number(id)];
+      takeMove(action, Number(id), () => play(game, Number(id)), () => moveSound(action, card));
+      break;
+    }
+    case 'purchase': {
+      // Projects are not cards, so only supply purchases fly to the discard pile.
+      const source = board.querySelector(`.supply-card[data-id="${id}"]`);
+      const from = source?.getBoundingClientRect();
+      takeMove(action, id, () => buy(game, id), () => { moveSound(action); flyToDeck(source, from); });
+      break;
+    }
     case 'choice': takeMove(action, Number(id), () => resolveChoice(game, Number(id))); break;
     case 'skip': takeMove(action, null, () => resolveChoice(game, null)); break;
     case 'ta': takeMove(action, null, () => spendTA(game)); break;
     case 'pay-debt': takeMove(action, null, () => payDebt(game)); break;
     case 'buy-phase': takeMove(action, null, () => enterBuy(game)); break;
-    case 'treasures': takeMove(action, null, () => playTreasures(game)); break;
+    case 'treasures': {
+      const coins = game.coins;
+      takeMove(action, null, () => playTreasures(game), () => moveSound(action, null, coins));
+      break;
+    }
     case 'end': takeMove(action, null, () => endTurn(game)); break;
-    case 'reveal': game.handoff = false; commit(true); break;
+    case 'reveal': game.handoff = false; commit(true); sound('turn'); break;
     case 'scores': showScores(); break;
   }
+});
+
+document.addEventListener('contextmenu', event => {
+  const card = detailTarget(event.target);
+  if (!card) return;
+  event.preventDefault();
+  clearTimeout(press?.timer);
+  if (pressShown) return;
+  showDetail(card);
+  if (press) pressShown = true;
 });
 
 dialog.addEventListener('click', event => {
@@ -571,6 +721,7 @@ dialog.addEventListener('submit', event => {
 document.querySelector('#brand-mark').innerHTML = icon('microscope', 20);
 document.querySelector('#rules-button').innerHTML = `${icon('book', 17)} Rules`;
 newButton.innerHTML = `${icon('plus', 17)} New game`;
+renderSoundButton();
 if (hasSavedMatch) save();
 render();
 if (validId(inviteId)) {
