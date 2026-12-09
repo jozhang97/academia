@@ -47,7 +47,8 @@ export async function hostRoom({ name, resume, onView, onStatus }) {
   const timers = new Set();
 
   function save() {
-    write('localStorage', storageKey(id), room);
+    // Undo history stays in memory: it would multiply the saved room's size.
+    write('localStorage', storageKey(id), { ...room, undo: undefined });
     write('sessionStorage', hostKey, id);
   }
 

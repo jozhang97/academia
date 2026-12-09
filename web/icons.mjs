@@ -27,6 +27,7 @@ const shapes = {
   seat: '<path d="M6 4h12v10H6zm-2 9v5h16v-5M7 18v3m10-3v3"/>',
   bolt: '<path d="m13 2-8 12h6l-1 8 9-12h-6z"/>',
   bag: '<path d="M5 8h14l2 13H3zm4 1V6a3 3 0 0 1 6 0v3"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   trash: '<path d="M3 6h18m-13 0V3h8v3m-11 0 1 15h12l1-15m-9 4v7m4-7v7"/>',

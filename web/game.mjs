@@ -104,7 +104,10 @@ const labels = (...names) => names.map(label => ({ label }));
 const enqueue = (state, ...tasks) => state.queue.unshift(...tasks);
 
 function takeTop(player) {
-  if (!player.deck.length) player.deck = shuffle(player.discard.splice(0));
+  if (!player.deck.length && player.discard.length) {
+    player.deck = shuffle(player.discard.splice(0));
+    player.shuffles = (player.shuffles ?? 0) + 1;
+  }
   return player.deck.pop();
 }
 
@@ -280,6 +283,7 @@ function effect(state, id, durationIndex) {
       state.actions++;
       const revealed = takeTop(player);
       if (!revealed) break;
+      player.reveals = (player.reveals ?? 0) + 1;
       log(state, `${player.name} reveals ${cards[revealed].name}.`);
       if (cards[revealed].type === 'Treasure') player.hand.push(revealed);
       else player.deck.push(revealed);
@@ -294,6 +298,7 @@ function effect(state, id, durationIndex) {
     case 'workstation': state.actions++; break;
     case 'maintainer': {
       const revealed = takeCards(player, 2);
+      if (revealed.length) player.reveals = (player.reveals ?? 0) + 1;
       select(state, 'maintainer', entries(revealed), 'Discard all revealed cards');
       break;
     }

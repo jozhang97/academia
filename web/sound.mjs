@@ -67,6 +67,9 @@ const effects = {
   buy(ctx) {
     [523, 659, 784].forEach((frequency, i) => tone(ctx, frequency, { at: i * .06, length: .22, type: 'triangle', volume: .08 }));
   },
+  undo(ctx) {
+    tone(ctx, 520, { length: .14, type: 'triangle', volume: .06, to: 340 });
+  },
   choice(ctx) {
     tone(ctx, 660, { length: .07, type: 'triangle', volume: .06 });
   },

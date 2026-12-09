@@ -2,6 +2,7 @@ import { basics, kingdom, projects } from './cards.mjs';
 import {
   buy, createGame, decisionSeat, endTurn, enterBuy, play, playTreasures, resolveChoice, payDebt, score, selectKingdom, spendTA, upgradeGame,
 } from './game.mjs';
+import { canUndo, recordMove, snapshot } from './undo.mjs';
 
 const buyables = new Set([...basics, ...kingdom, ...Object.keys(projects)]);
 const idPattern = /^[0-9a-f]{32}$/;
@@ -18,6 +19,8 @@ export function createRoom(name) {
 export function upgradeRoom(room) {
   if (!room) return room;
   upgradeGame(room.game);
+  // Saved snapshots may predate the current rules, so a reloaded room starts with no undo.
+  room.undo = [];
   room.lineup ??= room.game?.lineup ?? selectKingdom();
   return room;
 }
@@ -42,6 +45,7 @@ export function seatGuest(room, token, name) {
 export function startMatch(room) {
   if (room.game || room.seats.length < 2) return false;
   room.game = createGame(room.seats.map(player => player.name), Math.random, room.lineup);
+  room.undo = [];
   room.revision++;
   return true;
 }
@@ -71,6 +75,7 @@ export function viewRoom(room, seat, onlineSeats) {
     seats: room.seats.map(({ name }, index) => ({ name, connected: onlineSeats.has(index) })),
     points: game ? score(game).reduce((points, lab) => { points[lab.seat] = lab.points; return points; }, []) : null,
     standings: game?.phase === 'finished' ? score(game) : null,
+    canUndo: Boolean(game) && seat === decisionSeat(game) && canUndo(room.undo ?? [], game),
   };
 }
 
@@ -78,6 +83,14 @@ export function applyRoomMove(room, seat, { revision, command, value }) {
   const game = room.game;
   if (!game || seat !== decisionSeat(game) || revision !== room.revision || game.phase === 'finished') return false;
 
+  if (command === 'undo') {
+    if (!canUndo(room.undo ?? [], game)) return false;
+    room.game = room.undo.pop();
+    room.revision++;
+    return true;
+  }
+
+  const before = snapshot(game);
   let changed;
   switch (command) {
     case 'play': changed = Number.isInteger(value) && play(game, value); break;
@@ -95,6 +108,7 @@ export function applyRoomMove(room, seat, { revision, command, value }) {
   }
   if (changed) {
     game.handoff = false;
+    room.undo = recordMove(room.undo ?? [], before, game);
     room.revision++;
   }
   return Boolean(changed);

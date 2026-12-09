@@ -6,6 +6,7 @@ import {
 import { icon } from './icons.mjs';
 import { validId } from './room.mjs';
 import { isMuted, setMuted, sound } from './sound.mjs';
+import { canUndo, recordMove, snapshot } from './undo.mjs';
 
 const storageKey = 'academia-match-v1';
 const board = document.querySelector('#board');
@@ -25,6 +26,8 @@ const soundButton = document.querySelector('#sound-button');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let playedBefore = { key: '', counts: new Map() };
 let pendingEffect = null;
+// Snapshots of the local match before each move this lab can still take back.
+let undoHistory = [];
 
 try { game = JSON.parse(localStorage.getItem(storageKey)); } catch { /* Continue with a fresh game. */ }
 const hasSavedMatch = Boolean(game);
@@ -173,10 +176,10 @@ function render() {
         <div class="turn-buttons">
           ${finished ? button('scores', 'View standings', 'primary')
             : online && !yourTurn ? button('online', online.status === 'ready' ? 'Waiting for turn' : 'Connection status', 'quiet') : inBuy
-            ? button('treasures', 'Play all Treasures', 'soft', !player.hand.some(autoPlayable) ? 'disabled' : '') +
+            ? undoButton() + button('treasures', 'Play all Treasures', 'soft', !player.hand.some(autoPlayable) ? 'disabled' : '') +
               (player.owed ? button('pay-debt', `Pay Debt (${player.owed})`, 'soft', game.coins ? '' : 'disabled') : '') +
               button('end', 'End turn', 'primary')
-            : (player.ta ? button('ta', `Spend TA Hour <span class="count">${player.ta}</span>`, 'soft') : '') +
+            : undoButton() + (player.ta ? button('ta', `Spend TA Hour <span class="count">${player.ta}</span>`, 'soft') : '') +
               button('buy-phase', 'Go to Buy phase', 'primary')}
         </div>
       </section>
@@ -235,15 +238,19 @@ function dismissModal() {
   }
 }
 
+const undoButton = () => undoAvailable()
+  ? button('undo', `${icon('undo', 16)} Undo`, 'quiet', 'title="Undo your last move (Ctrl+Z)" aria-keyshortcuts="Control+Z Meta+Z"')
+  : '';
+
 function showRequiredModal() {
   if (game.handoff) {
     openModal('handoff', `Pass to ${escape(viewingLab().name)}`, '<p>The next hand is hidden. When you have the screen, reveal your cards.</p>' +
-      button('reveal', 'I’m ready', 'primary'), { close: false });
+      undoButton() + button('reveal', 'I’m ready', 'primary'), { close: false });
   } else if (game.choice) {
     openModal('choice', choiceTitles[game.choice.kind], `<div class="choice-list">${game.choice.items.map(({ id, label }, index) =>
       button('choice', id ? `${art(id, 'project-art')} ${cards[id].name}` : escape(label), 'soft',
         `data-id="${index}"${id ? ` title="${escape(cards[id].text)}"` : ''}`)).join('')}</div>
-      ${game.choice.skip ? button('skip', game.choice.skip, 'quiet') : ''}`, { close: false });
+      ${game.choice.skip ? button('skip', game.choice.skip, 'quiet') : ''}${undoButton()}`, { close: false });
   } else if (game.phase === 'finished') {
     showScores();
   }
@@ -382,7 +389,7 @@ async function connectOnline({ id, resume, name }) {
     session.id = transport.id;
     const url = new URL(location.href);
     url.searchParams.set('room', transport.id);
-    history.replaceState(null, '', url);
+    window.history.replaceState(null, '', url);
     if (transport.getView) options.onView(transport.getView());
     if (modalKind === 'online') showOnline();
   } catch (error) {
@@ -400,7 +407,7 @@ function leaveOnline() {
   session?.transport?.close();
   const url = new URL(location.href);
   url.searchParams.delete('room');
-  history.replaceState(null, '', url);
+  window.history.replaceState(null, '', url);
   game = localMatch;
   closeModal();
   render();
@@ -426,9 +433,11 @@ async function copyInvite() {
 // so a move the host rejects makes no sound and the effect sees the updated game.
 function takeMove(command, value, localMove, effect = () => moveSound(command)) {
   if (!online) {
+    const prior = snapshot(game);
     const before = decisionSeat(game);
     const changed = localMove();
     if (changed && before !== decisionSeat(game)) game.handoff = true;
+    if (changed) undoHistory = recordMove(undoHistory, prior, game, { unseen: Boolean(game.handoff) });
     commit(changed);
     if (changed) effect();
     return;
@@ -441,6 +450,20 @@ function takeMove(command, value, localMove, effect = () => moveSound(command)) 
     if (pendingEffect?.revision === revision) pendingEffect = null;
     announcement.textContent = 'The move could not be sent. Try again when connected.';
   }
+}
+
+const undoAvailable = () => online
+  ? Boolean(online.view?.canUndo) && canInteract()
+  : canUndo(undoHistory, game, { unseen: Boolean(game.handoff) });
+
+function undoMove() {
+  if (!undoAvailable()) return;
+  if (online) return takeMove('undo', null, null, () => sound('undo'));
+  game = undoHistory.at(-1);
+  undoHistory = undoHistory.slice(0, -1);
+  commit(true);
+  announcement.textContent = `Move undone. ${announcement.textContent}`;
+  sound('undo');
 }
 
 function runPendingEffect(view) {
@@ -582,6 +605,14 @@ document.addEventListener('click', event => {
 }, true);
 
 document.addEventListener('keydown', event => {
+  if (event.key?.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+  if (event.target.closest?.('input, textarea, [contenteditable]')) return;
+  if (dialog.open && modalKind !== 'choice' && modalKind !== 'handoff') return;
+  event.preventDefault();
+  undoMove();
+});
+
+document.addEventListener('keydown', event => {
   if (event.key !== 'i' || event.ctrlKey || event.metaKey || event.altKey) return;
   const card = detailTarget(document.activeElement);
   if (!card) return;
@@ -657,7 +688,8 @@ document.addEventListener('click', event => {
       break;
     }
     case 'end': takeMove(action, null, () => endTurn(game)); break;
-    case 'reveal': game.handoff = false; commit(true); sound('turn'); break;
+    case 'reveal': game.handoff = false; undoHistory = []; commit(true); sound('turn'); break;
+    case 'undo': undoMove(); break;
     case 'scores': showScores(); break;
   }
 });
@@ -714,6 +746,7 @@ dialog.addEventListener('submit', event => {
   event.preventDefault();
   const names = [...event.target.querySelectorAll('input')].map((input, index) => input.value.trim() || defaultNames[index]);
   game = createGame(names, Math.random, setupLineup);
+  undoHistory = [];
   game.handoff = true;
   commit(true);
 });
