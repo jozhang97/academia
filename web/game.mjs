@@ -30,9 +30,9 @@ export function createGame(names, random = Math.random, lineup = selectKingdom(r
     players, supply, lineup: [...lineup], loot: lineup.includes('auction') ? lootDeck(random) : [],
     active: Math.floor(random() * count), round: 1, phase: 'action',
     actions: 1, buys: 1, coins: 0, reruns: 0, revisions: 0, trash: [], flag: null, choice: null,
-    handoff: false, log: [], queue: [],
+    handoff: false, log: [], events: [], logged: 0, queue: [],
   };
-  log(state, `${current(state).name} opens the first turn.`);
+  log(state, `${current(state).name} opens the first turn.`, state.active, 'turn');
   advanceToBuyIfBlocked(state);
   return state;
 }
@@ -45,6 +45,8 @@ const updateCardNames = text => text.replaceAll('Spare Pipette Tip', 'CPU Hour')
 
 export function upgradeGame(state) {
   if (!state) return state;
+  state.events ??= [];
+  state.logged ??= 0;
   if (!state.lineup) {
     state.lineup = kingdom.filter(id => Object.hasOwn(state.supply, id));
     Object.assign(state, { loot: [], queue: [], reruns: 0, revisions: 0 });
@@ -96,7 +98,13 @@ const pileFor = id => debt.includes(id) ? 'debt' : id;
 const supplyPiles = state => [...basics, ...state.lineup];
 export const emptyPiles = state => supplyPiles(state).filter(id => pileCount(state, id) === 0);
 const ownCount = (record, key) => Object.hasOwn(record, key) ? record[key] : 0;
-const log = (state, message) => { state.log.unshift(message); state.log.length = Math.min(36, state.log.length); };
+// Each log line also records who did what, so clients can show rivals' moves.
+function log(state, message, seat = null, verb = null, id = null, extra = null) {
+  state.log.unshift(message);
+  state.log.length = Math.min(36, state.log.length);
+  state.events.unshift({ n: ++state.logged, seat, verb, id, text: message, ...extra });
+  state.events.length = Math.min(80, state.events.length);
+}
 const entries = (ids, zone) => ids.map((id, index) => ({ id, index, zone }));
 const handOptions = state => entries(current(state).hand, 'hand');
 const costOf = id => cards[id].cost ?? 0;
@@ -125,29 +133,33 @@ function draw(player, count) {
 function takeFlag(state, playerIndex) {
   if (state.flag === playerIndex) return;
   state.flag = playerIndex;
-  log(state, `${state.players[playerIndex].name} takes the Good Office Chair.`);
+  log(state, `${state.players[playerIndex].name} takes the Good Office Chair.`, playerIndex, 'chair');
 }
 
-function receive(state, id, playerIndex, destination) {
+// `note` records a purchase ({ cost, debt }) or the rival's card that forced the gain ({ from, cause }).
+function receive(state, id, playerIndex, destination, note = null) {
   const player = state.players[playerIndex];
   player[destination].push(id);
-  log(state, `${player.name} gains ${cards[id].name}.`);
+  if (note?.cause) {
+    log(state, `${player.name} receives ${cards[id].name} from ${state.players[note.from].name}’s ${cards[note.cause].name}.`, playerIndex, 'gains', id, note);
+  } else if (note) log(state, `${player.name} buys ${cards[id].name}.`, playerIndex, 'buys', id, note);
+  else log(state, `${player.name} gains ${cards[id].name}.`, playerIndex, 'gains', id);
   if (id === 'seminar') takeFlag(state, playerIndex);
   if (id === 'interns') player.ta += 2;
   if (cards[id].type === 'Treasure') {
     const seats = state.players.map((_, offset) => (state.active + offset) % state.players.length);
     enqueue(state, ...seats.filter(seat => state.players[seat].hand.includes('poacher'))
-      .map(seat => ['poacherReaction', seat]));
+      .map(seat => ['poacherReaction', seat, id]));
   }
   if (id === 'recovered' && playerIndex === state.active) enqueue(state, ['recovered', destination]);
 }
 
-function gain(state, pile, playerIndex = state.active, destination = 'discard') {
+function gain(state, pile, playerIndex = state.active, destination = 'discard', note = null) {
   if (!pileCount(state, pile)) return false;
   const id = topCard(state, pile);
   if (pile === 'debt') state.supply.debt.pop();
   else state.supply[pile]--;
-  receive(state, id, playerIndex, destination);
+  receive(state, id, playerIndex, destination, note);
   return true;
 }
 
@@ -156,7 +168,7 @@ function trashCards(state, ids, allowWaste = true) {
   const tasks = [];
   for (const id of ids) {
     state.trash.push(id);
-    log(state, `${player.name} trashes ${cards[id].name}.`);
+    log(state, `${player.name} trashes ${cards[id].name}.`, state.active, 'trashes', id);
     if (id === 'seminar') takeFlag(state, state.active);
     if (id === 'thesis' || id === 'creep') tasks.push(['draw', 1]);
     if (id === 'hype') tasks.push(['draw', 2]);
@@ -179,7 +191,7 @@ function discardCards(state, ids) {
   const tasks = [];
   for (const id of ids) {
     player.discard.push(id);
-    log(state, `${player.name} discards ${cards[id].name}.`);
+    log(state, `${player.name} discards ${cards[id].name}.`, state.active, 'discards', id);
     if (id === 'recovered' && state.phase !== 'cleanup') tasks.push(['recovered', 'discard']);
   }
   enqueue(state, ...tasks);
@@ -207,7 +219,7 @@ function playPhysical(state, id, repeats = 1, after = null, seat = state.active)
     repeats += state.reruns;
     state.reruns = 0;
   }
-  log(state, `${player.name} plays ${card.name}${repeats > 1 ? ` ×${repeats}` : ''}.`);
+  log(state, `${player.name} plays ${card.name}${repeats > 1 ? ` ×${repeats}` : ''}.`, seat, 'plays', id);
   if (id === 'poacher') {
     player.durations[duration].runs = repeats;
     return;
@@ -231,7 +243,7 @@ function effect(state, id, durationIndex) {
       break;
     case 'hype':
       draw(player, 2);
-      for (let offset = 1; offset < state.players.length; offset++) gain(state, 'debt', (state.active + offset) % state.players.length);
+      for (let offset = 1; offset < state.players.length; offset++) gain(state, 'debt', (state.active + offset) % state.players.length, 'discard', { from: state.active, cause: 'hype' });
       select(state, 'hype', handOptions(state).filter(({ id }) => id === 'hype'), 'Stop chaining');
       break;
     case 'salvage':
@@ -280,7 +292,7 @@ function effect(state, id, durationIndex) {
       state.actions++;
       const revealed = takeTop(player);
       if (!revealed) break;
-      log(state, `${player.name} reveals ${cards[revealed].name}.`);
+      log(state, `${player.name} reveals ${cards[revealed].name}.`, state.active, 'reveals', revealed);
       if (cards[revealed].type === 'Treasure') player.hand.push(revealed);
       else player.deck.push(revealed);
       if (isAction(revealed) || cards[revealed].type === 'Victory') gain(state, 'scavenger');
@@ -378,7 +390,7 @@ function resolveQueue(state) {
       }
       case 'poacherReaction': {
         const index = state.players[value].hand.indexOf('poacher');
-        if (index >= 0) select(state, job, [{ id: 'poacher', index }], 'Pass', { seat: value });
+        if (index >= 0) select(state, job, [{ id: 'poacher', index }], 'Pass', { seat: value, treasure: extra ?? null });
         break;
       }
       case 'poacherGain':
@@ -399,14 +411,16 @@ export function resolveChoice(state, option) {
   if (!choice) return false;
   const picked = option === null ? null : choice.items[option];
   if ((option === null && !choice.skip) || (option !== null && !picked)) return false;
-  const player = state.players[decisionSeat(state)];
+  const seat = decisionSeat(state);
+  const player = state.players[seat];
   const handCard = () => player.hand.splice(picked.index, 1)[0];
   state.choice = null;
+  if (picked?.label) log(state, `${player.name} chooses “${picked.label}”.`, seat, 'chooses');
   switch (choice.kind) {
     case 'poacherReaction':
       if (picked) {
         playPhysical(state, handCard(), 1, null, choice.seat);
-        enqueue(state, ['poacherReaction', choice.seat]);
+        enqueue(state, ['poacherReaction', choice.seat, choice.treasure]);
       }
       break;
     case 'poacherGain': gain(state, picked.pile, state.active, 'hand'); break;
@@ -489,7 +503,7 @@ export function resolveChoice(state, option) {
       const id = handCard();
       if (!player.exile.includes(id)) state.coins += 2;
       player.exile.push(id);
-      log(state, `${player.name} sends ${cards[id].name} to Exile.`);
+      log(state, `${player.name} sends ${cards[id].name} to Exile.`, seat, 'exiles', id);
       break;
     }
     case 'postdoc':
@@ -572,6 +586,7 @@ export function spendTA(state) {
   if (!turnReady(state) || state.phase !== 'action' || !player.ta) return false;
   player.ta--;
   state.actions++;
+  log(state, `${player.name} spends a TA Hour.`, state.active, 'spends');
   return true;
 }
 
@@ -581,7 +596,7 @@ export function payDebt(state) {
   if (!turnReady(state) || state.phase !== 'buy' || amount <= 0) return false;
   state.coins -= amount;
   player.owed -= amount;
-  log(state, `${player.name} pays ${amount} Debt.`);
+  log(state, `${player.name} pays ${amount} Debt.`, state.active, 'pays');
   runQueue(state);
   return true;
 }
@@ -613,10 +628,10 @@ export function buy(state, id) {
   current(state).owed += card.debtCost ?? 0;
   if (project) {
     current(state).projects.push(id);
-    log(state, `${current(state).name} funds ${project.name}.`);
+    log(state, `${current(state).name} funds ${project.name}.`, state.active, 'funds', id, { cost: project.cost, debt: 0 });
   } else {
     if (card.type === 'Victory') enqueue(state, ['freezer']);
-    gain(state, id);
+    gain(state, id, state.active, 'discard', { cost: card.cost, debt: card.debtCost ?? 0 });
   }
   runQueue(state);
   return true;
@@ -646,7 +661,7 @@ function finishTurn(state) {
   draw(player, state.flag === state.active ? 6 : 5);
   if (!state.supply.journal || emptyPiles(state).length >= 3) {
     state.phase = 'finished';
-    log(state, 'The match has ended.');
+    log(state, 'The match has ended.', null, 'end');
     return;
   }
 
@@ -654,7 +669,7 @@ function finishTurn(state) {
   state.round = Math.min(...state.players.map(player => player.turns)) + 1;
   Object.assign(state, { phase: 'action', actions: 1, buys: 1, coins: 0, reruns: 0, revisions: 0, handoff: true });
   const next = current(state);
-  log(state, `${next.name} starts their turn.`);
+  log(state, `${next.name} starts their turn.`, state.active, 'turn');
   for (const duration of next.durations) {
     if (duration.legacy && duration.due) {
       draw(next, 2);

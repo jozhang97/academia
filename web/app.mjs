@@ -3,6 +3,7 @@ import {
   buy, canBuy, canPlay, choiceTitles, createGame, current, decisionSeat, emptyPiles, endTurn, enterBuy,
   pileCount, play, playTreasures, resolveChoice, payDebt, score, selectKingdom, spendTA, topCard, upgradeGame,
 } from './game.mjs';
+import { eventsSince, previousSeat, tally, toBeats, turnRecap, turnStory } from './activity.mjs';
 import { icon } from './icons.mjs';
 import { validId } from './room.mjs';
 
@@ -11,11 +12,17 @@ const board = document.querySelector('#board');
 const dialog = document.querySelector('#dialog');
 const dialogBody = document.querySelector('#dialog-body');
 const announcement = document.querySelector('#announcement');
+const spotlight = document.querySelector('#spotlight');
 const defaultNames = ['Lab A', 'Lab B', 'Lab C', 'Lab D'];
 const labColors = ['#ead08a', '#8fc9cc', '#c3addd', '#df9e83'];
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const typeClass = card => card.type.toLowerCase();
 let modalKind = '';
+let detailCard = null;
+let seen = null; // What the last render showed, so the next one can mark what changed.
+const beatQueue = [];
+let beatTimer = null;
+let beatShownAt = 0;
 let game;
 let online = null;
 const onlineButton = document.querySelector('#online-button');
@@ -65,6 +72,119 @@ function cardFace(id, card, { count, cost = card.cost, typeLabel = card.type } =
     ${count === undefined ? '' : `<span class="stock" aria-hidden="true">${count}</span>`}`;
 }
 
+const labMark = seat => `<span class="lab-mark" style="--lab-color:${labColors[seat]}">${icon(seat % 2 ? 'flask' : 'microscope', 17)}</span>`;
+const cardName = id => (cards[id] ?? projects[id]).name;
+
+function thumbs(ids) {
+  return tally(ids).map(([id, count]) => `<span class="thumb" title="${cardName(id)}${count > 1 ? ` ×${count}` : ''}">
+    ${art(id, 'thumb-art')}${count > 1 ? `<b>${count}</b>` : ''}<span class="sr-only">${cardName(id)}${count > 1 ? ` ×${count}` : ''}</span></span>`).join('');
+}
+
+const recapGroup = (label, ids, css = '') => ids.length ? `<span class="recap-group ${css}"><em>${label}</em>${thumbs(ids)}</span>` : '';
+const turnGroups = recap => recapGroup('Played', recap.played) + recapGroup('Gained', recap.gained, 'gained') + recapGroup('Trashed', recap.trashed, 'trashed');
+
+function recapHtml(seat) {
+  const recap = turnRecap(game, seat);
+  const own = turnGroups(recap);
+  const since = recapGroup('Reacted', recap.reacted) + recapGroup('Received', recap.received, 'received');
+  if (!own && !since) return '';
+  return `<div class="recap">${own ? `<span class="recap-when">${recap.current ? 'This turn' : 'Last turn'}</span>${own}` : ''}${since}</div>`;
+}
+
+const youVerbs = { buys: 'buy', plays: 'play', gains: 'gain', trashes: 'trash', discards: 'discard', reveals: 'reveal', exiles: 'exile', funds: 'fund' };
+
+function beatHtml({ seat, verb, ids, text, from, cause }) {
+  const lab = game.players[seat];
+  const you = seat === online?.view?.seat;
+  const beatCards = () => tally(ids).map(([id, count]) =>
+    `<span class="beat-card">${art(id, 'beat-art')}<span>${cardName(id)}${count > 1 ? ` ×${count}` : ''}</span></span>`).join('');
+  if (cause && lab && game.players[from]) {
+    const attacker = from === online?.view?.seat;
+    return `${labMark(from)}<span><strong>${attacker ? 'You' : escape(game.players[from].name)}</strong> played ${cardName(cause)} and gave <strong>${you ? 'you' : escape(lab.name)}</strong></span>${beatCards()}`;
+  }
+  if (verb === 'turn' && lab) {
+    // The handoff carries a summary of the turn that just ended, since it replaces those moves in the queue.
+    const before = game.players[from] ? turnGroups(turnRecap(game, from)) : '';
+    return `${labMark(seat)}<strong class="beat-turn">${you ? 'Your turn' : `${escape(lab.name)}’s turn`}</strong>
+      ${before ? `<span class="recap beat-recap"><span class="recap-when">${escape(game.players[from].name)}</span>${before}</span>` : ''}`;
+  }
+  if (!ids.length || !lab) return `<span>${escape(text)}</span>`;
+  return `${labMark(seat)}<span><strong>${you ? 'You' : escape(lab.name)}</strong> ${you ? youVerbs[verb] : verb}</span>
+    ${beatCards()}`;
+}
+
+// Why play is paused on a lab other than the one whose turn it is.
+function waitingText(mySeat) {
+  const decider = game.decisionSeat ?? game.active;
+  const name = escape(game.players[decider].name);
+  if (decider === game.active) return `Waiting for ${name}.`;
+  if (!game.reaction) return `Waiting for ${name} to respond.`;
+  const whose = game.active === mySeat ? 'your' : `${escape(game.players[game.active].name)}’s`;
+  const treasure = game.reaction.treasure ? cardName(game.reaction.treasure) : 'Treasure';
+  return `Waiting for ${name} to respond to ${whose} ${treasure} gain.`;
+}
+
+// A line above the hand: whose move it is and, in one sentence, what the other lab just did.
+function turnStrip(mySeat) {
+  if (mySeat === null || game.handoff || game.phase === 'finished') return '';
+  const decider = game.decisionSeat ?? game.active;
+  const mine = game.active === mySeat;
+  const paused = decider !== mySeat && decider !== game.active;
+  const subject = mine ? previousSeat(game) : game.active;
+  const story = subject === null || subject === mySeat ? '' : turnStory(game, subject, mySeat) ?? '';
+  const responding = game.reaction && decider === mySeat;
+  const lead = online.status !== 'ready' ? 'Reconnecting to the room…'
+    : responding ? 'Your response.' : paused ? waitingText(mySeat) : mine ? 'Your turn.' : '';
+  // While this lab's own turn is paused, its rival's reaction matters more than the turn before.
+  const detail = paused && mine ? '' : escape(story);
+  if (!lead && !detail) return '';
+  return `<p class="turn-strip ${paused ? 'paused' : mine || responding ? 'yours' : ''}">${lead ? `<strong>${lead}</strong> ` : ''}${detail}</p>`;
+}
+
+// The spotlight is a popover so it can sit above an open dialog.
+function raiseSpotlight() {
+  try {
+    if (spotlight.matches(':popover-open')) spotlight.hidePopover();
+    spotlight.showPopover();
+  } catch { /* Without popover support it is a plain fixed banner. */ }
+}
+
+function nextBeat() {
+  const beat = beatQueue.shift();
+  if (!beat) {
+    beatTimer = null;
+    spotlight.classList.remove('show');
+    try { spotlight.hidePopover(); } catch { /* Already hidden. */ }
+    return;
+  }
+  spotlight.innerHTML = beatHtml(beat);
+  spotlight.dataset.verb = beat.verb ?? '';
+  spotlight.classList.add('show');
+  raiseSpotlight();
+  beatShownAt = performance.now();
+  scheduleBeat();
+}
+
+// A beat lingers while nothing else is waiting, but gives way quickly so the banner never trails the board.
+function scheduleBeat() {
+  clearTimeout(beatTimer);
+  const hold = !beatQueue.length ? (spotlight.querySelector('.beat-recap') ? 3200 : 1800) : beatQueue.length > 3 ? 450 : 750;
+  beatTimer = setTimeout(nextBeat, Math.max(0, beatShownAt + hold - performance.now()));
+}
+
+function queueBeats(beats) {
+  if (!beats.length) return;
+  beatQueue.push(...beats);
+  if (beatTimer) scheduleBeat();
+  else nextBeat();
+}
+
+function clearSpotlight() {
+  beatQueue.length = 0;
+  clearTimeout(beatTimer);
+  nextBeat();
+}
+
 function supplyCard(pile, compact = false) {
   const id = topCard(game, pile);
   const card = cards[id] ?? { name: 'Technical Debt', icon: 'layers', type: 'Debt', cost: 0 };
@@ -76,7 +196,7 @@ function supplyCard(pile, compact = false) {
   const control = hasSimpleValue(id)
     ? (available ? 'data-do="purchase"' : 'disabled')
     : 'data-do="supply"';
-  return `<button class="game-card supply-card ${typeClass(card)} ${compact ? 'compact' : ''} ${count === 0 ? 'depleted' : ''} ${available ? 'affordable' : ''}"
+  return `<button class="game-card supply-card ${typeClass(card)} ${compact ? 'compact' : ''} ${count === 0 ? 'depleted' : ''} ${available ? 'affordable' : ''} ${seen?.supply[pile] > count ? 'taken' : ''}"
     ${control} data-id="${pile}" aria-label="${card.name}${pileLabel}, costs ${cardPrice(card)}${value}, ${count} left${available ? ', available to buy' : ''}">
     ${cardFace(id, card, { count, typeLabel: pile === 'debt' && id ? 'Technical Debt' : card.type })}
   </button>`;
@@ -97,12 +217,21 @@ function render() {
   const stats = [
     ['bolt', game.actions, 'Action'], ['bag', game.buys, 'Buy'], ['coins', game.coins, 'Coin'],
   ];
-  const players = game.players.map((lab, index) => `<li class="lab ${index === game.active && !finished ? 'current' : ''}">
-    <span class="lab-mark" style="--lab-color:${labColors[index]}">${icon(index % 2 ? 'flask' : 'microscope', 17)}</span>
-    <span class="lab-name">${escape(lab.name)} <small>${lab.ta} TA ${lab.ta === 1 ? 'hour' : 'hours'}${lab.owed ? ` · ${lab.owed} Debt` : ''}</small></span>
+  const logged = game.logged ?? 0;
+  const freshLines = seen ? Math.max(0, logged - seen.logged) : 0;
+  const mySeat = online?.view?.game ? online.view.seat : null;
+  const players = game.players.map((lab, index) => {
+    const counts = lab.counts ?? { hand: lab.hand.length, deck: lab.deck.length, discard: lab.discard.length };
+    return `<li class="lab ${index === game.active && !finished ? 'current' : ''}">
+    ${labMark(index)}
+    <span class="lab-name">${escape(lab.name)}${index === mySeat ? ' (you)' : ''}
+      <small>Hand ${counts.hand} · Deck ${counts.deck} · Discard ${counts.discard}</small>
+      <small>${lab.ta} TA ${lab.ta === 1 ? 'hour' : 'hours'}${lab.owed ? ` · ${lab.owed} Debt` : ''}</small></span>
     ${game.flag === index ? `<span class="chair-mark" aria-label="Holds the Good Office Chair" title="Holds the Good Office Chair">${icon('seat', 17)}</span>` : ''}
     ${index === game.active && !finished ? '<span class="current-label">Current</span>' : ''}
-  </li>`).join('');
+    ${recapHtml(index)}
+  </li>`;
+  }).join('');
   const hand = hidden ? '' : viewer.hand.map((id, index) => {
     const card = cards[id];
     const playable = yourTurn && canPlay(game, id);
@@ -118,9 +247,17 @@ function render() {
     ${viewer.projects.includes(id) ? '<span class="owned">Owned</span>' : `<span class="cost" aria-label="${project.cost} coins">${project.cost}</span>`}
   </button>`).join('');
   const playedCards = hidden ? [] : [...player.play, ...player.durations.map(({ id }) => id)];
+  const freshPlayed = index => seen && (seen.active !== game.active || index >= seen.played) ? 'fresh' : '';
+  document.title = mySeat !== null && yourTurn && !finished
+    ? `● ${game.reaction ? 'Your response' : 'Your turn'} · Academia` : 'Academia · A lab deck-builder';
+  const decider = game.decisionSeat ?? game.active;
+  const waitingOn = escape(game.players[decider].name);
   const phaseHelp = finished ? 'See the final standings.'
     : online && online.status !== 'ready' ? 'Reconnecting to the room…'
-    : online && !yourTurn ? `Waiting for ${escape(game.players[game.decisionSeat ?? game.active].name)}.` : phase === 'cleanup' ? 'Resolve Cleanup effects.' : inBuy ? 'Play Treasures, then buy from the supply.' : 'Play an Action card or move to Buy.';
+    : online && !yourTurn ? waitingText(mySeat)
+    : game.choice ? 'Resolve the current choice.'
+    : phase === 'cleanup' ? 'Resolve Cleanup effects.'
+    : inBuy ? 'Play Treasures, then buy from the supply.' : 'Play an Action card or move to Buy.';
   board.innerHTML = `
     <div class="playmat">
       <div class="supply">
@@ -134,11 +271,11 @@ function render() {
         </section>
       </div>
       <section class="play-area" aria-label="Cards in play">
-        <span>In play</span>
-        <div class="played-cards">${playedCards.length ? playedCards.map(id =>
+        <span>${mySeat !== null && game.active !== mySeat && !finished ? `${escape(player.name)} has in play` : 'In play'}</span>
+        <div class="played-cards">${playedCards.length ? playedCards.map((id, index) =>
           hasSimpleValue(id)
-            ? `<span class="button quiet played-card">${art(id, 'project-art')} ${cards[id].name}</span>`
-            : button('played', `${art(id, 'project-art')} ${cards[id].name}`, 'quiet played-card', `data-id="${id}"`)).join('') : '<small>No cards played</small>'}</div>
+            ? `<span class="button quiet played-card ${freshPlayed(index)}">${art(id, 'project-art')} ${cards[id].name}</span>`
+            : button('played', `${art(id, 'project-art')} ${cards[id].name}`, `quiet played-card ${freshPlayed(index)}`, `data-id="${id}"`)).join('') : '<small>No cards played</small>'}</div>
       </section>
       <section class="turn-panel" aria-label="Turn controls">
         <div class="turn-state">
@@ -148,11 +285,12 @@ function render() {
             <span class="${inBuy ? 'selected' : ''}">Buy</span>
             <span class="${finished || phase === 'cleanup' ? 'selected' : ''}">Cleanup</span>
           </div>
-          <div class="stats">${stats.map(([symbol, amount, label]) => `<div class="stat">${icon(symbol, 16)}<strong>${amount}</strong><span>${label}${amount === 1 ? '' : 's'}</span></div>`).join('')}</div>
+          <div class="stats">${stats.map(([symbol, amount, label], index) => `<div class="stat ${seen && seen.stats[index] !== amount ? 'bump' : ''}">${icon(symbol, 16)}<strong>${amount}</strong><span>${label}${amount === 1 ? '' : 's'}</span></div>`).join('')}</div>
         </div>
         <div class="turn-buttons">
           ${finished ? button('scores', 'View standings', 'primary')
-            : online && !yourTurn ? button('online', online.status === 'ready' ? 'Waiting for turn' : 'Connection status', 'quiet') : inBuy
+            : online && !yourTurn ? button('online', online.status !== 'ready' ? 'Connection status' : decider !== game.active ? `Waiting for ${waitingOn}` : 'Waiting for turn', 'quiet')
+            : game.choice ? '' : inBuy
             ? button('treasures', 'Play all Treasures', 'soft', !player.hand.some(id => cards[id].type === 'Treasure') ? 'disabled' : '') +
               (player.owed ? button('pay-debt', `Pay Debt (${player.owed})`, 'soft', game.coins ? '' : 'disabled') : '') +
               button('end', 'End turn', 'primary')
@@ -160,6 +298,7 @@ function render() {
               button('buy-phase', 'Go to Buy phase', 'primary')}
         </div>
       </section>
+      ${turnStrip(mySeat)}
       <section class="hand" aria-labelledby="hand-heading">
         <div class="section-header"><h2 id="hand-heading">${hidden ? 'Hand' : 'Your hand'}${hidden ? '' : ` <span class="count">${viewer.hand.length}</span>`}</h2>
         ${hidden ? '' : button('board-cards', `${icon('cards', 16)} Deck ${viewer.deck.length} · Discard ${viewer.discard.length}${viewer.exile.length ? ` · Exile ${viewer.exile.length}` : ''}`, 'quiet small')}</div>
@@ -180,22 +319,29 @@ function render() {
         ${projectsHtml}
         <button class="project flag" data-do="flag"><span class="project-icon">${icon('seat', 17)}</span><span>The Good Office Chair<small>${game.flag === null ? 'Unclaimed' : escape(game.players[game.flag].name)}</small></span></button>
       </section>
-      <details class="panel log" ${logOpen ? 'open' : ''}><summary>Turn log</summary><ol>${game.log.map(line => `<li>${escape(line)}</li>`).join('')}</ol></details>
+      <details class="panel log" ${logOpen ? 'open' : ''}><summary>Turn log</summary><ol>${game.log.map((line, index) => `<li class="${index < freshLines ? 'fresh' : ''}">${escape(line)}</li>`).join('')}</ol></details>
     </aside>`;
+  seen = {
+    logged, active: game.active, played: playedCards.length, stats: stats.map(([, amount]) => amount),
+    supply: Object.fromEntries([...Object.keys(game.supply)].map(pile => [pile, pileCount(game, pile)])),
+  };
 }
 
 function openModal(kind, title, content, { close = true, label = '' } = {}) {
   modalKind = kind;
+  detailCard = null;
   dialogBody.innerHTML = `<header class="dialog-heading">
     <div>${label ? `<p class="dialog-label">${label}</p>` : ''}<h2 id="dialog-title">${title}</h2></div>
     ${close ? button('close', icon('close'), 'quiet icon-button', 'aria-label="Close dialog"') : ''}
   </header>${content}`;
   if (!dialog.open) dialog.showModal();
   else dialog.querySelector('button, select')?.focus();
+  if (beatTimer) raiseSpotlight();
 }
 
 function closeModal() {
   modalKind = '';
+  detailCard = null;
   dialog.close();
 }
 
@@ -240,34 +386,53 @@ function showScores() {
     ${online ? button('online', 'Online room', 'primary') : button('new', 'New game', 'primary')}`);
 }
 
-function showCard(where, index) {
+function cardControls({ where, index, id, card }) {
   const player = viewingLab();
+  let status = '';
+  if (where === 'hand') {
+    const slot = player.hand[index] === id ? index : player.hand.indexOf(id);
+    if (slot < 0) status = 'This card has left your hand.';
+    else if (canInteract() && canPlay(game, id)) return button('play', 'Play card', 'primary', `data-id="${slot}"`);
+  } else if (where === 'played') status = 'In play.';
+  else if (where === 'supply' && !pileCount(game, index)) status = 'This pile is empty.';
+  else if (where === 'supply' && topCard(game, index) !== id) status = 'The top card of this pile has changed.';
+  else if (canInteract() && canBuy(game, index)) {
+    return button('purchase', `Buy for ${cardPrice(card)}`, 'primary', `data-id="${index}"`);
+  } else if (where === 'project' && player.projects.includes(id)) status = 'Your lab owns this project.';
+  else if (online && !canInteract()) status = 'Available during your Buy phase.';
+  else if (game.phase === 'action') status = 'Available during the Buy phase.';
+  else if (game.phase === 'buy' && player.owed) status = 'Pay your outstanding Debt before buying.';
+  else if (game.phase === 'buy') status = game.buys ? `You need ${card.cost - game.coins} more coins.` : 'You have no Buys remaining.';
+  return status ? `<p class="hint">${status}</p>` : '';
+}
+
+function refreshCardControls() {
+  if (!detailCard || detailCard.where === 'played') return;
+  const controls = cardControls(detailCard);
+  if (controls === detailCard.controls) return;
+  const footer = dialog.querySelector('.card-controls');
+  const hadFocus = footer.contains(document.activeElement);
+  footer.innerHTML = controls;
+  detailCard.controls = controls;
+  if (hadFocus) (footer.querySelector('button') ?? dialog.querySelector('[data-do=close]')).focus({ preventScroll: true });
+}
+
+function showCard(where, index) {
   const isDebtPile = where === 'supply' && index === 'debt';
-  const id = where === 'hand' ? player.hand[index] : where === 'project' || where === 'played' ? index : topCard(game, index);
+  const id = where === 'hand' ? viewingLab().hand[index] : where === 'project' || where === 'played' ? index : topCard(game, index);
   const card = where === 'project' ? projects[id] : cards[id];
   if (!card) {
     if (isDebtPile)
       openModal('detail', 'Technical Debt', `<p>${technicalDebtHelp}</p><p class="hint">This pile is empty.</p>`);
     return;
   }
-  const inHand = where === 'hand';
-  let status = '';
-  let action = '';
-  if (inHand) {
-    if (canInteract() && canPlay(game, id)) action = button('play', 'Play card', 'primary', `data-id="${index}"`);
-  } else if (where === 'played') status = 'In play.';
-  else if (canInteract() && canBuy(game, index)) {
-    action = button('purchase', `Buy for ${cardPrice(card)}`, 'primary', `data-id="${index}"`);
-  } else if (where === 'project' && player.projects.includes(id)) status = 'Your lab owns this project.';
-  else if (where === 'supply' && !pileCount(game, index)) status = 'This pile is empty.';
-  else if (online && !canInteract()) status = 'Available on your Buy phase.';
-  else if (game.phase === 'action') status = 'Available during the Buy phase.';
-  else if (game.phase === 'buy' && player.owed) status = 'Pay your outstanding Debt before buying.';
-  else if (game.phase === 'buy') status = game.buys ? `You need ${card.cost - game.coins} more coins.` : 'You have no Buys remaining.';
+  const preview = { where, index, id, card };
+  const controls = cardControls(preview);
   openModal('detail', card.name, `${isDebtPile ? `<p>${technicalDebtHelp}</p>` : ''}<div class="card-detail">${art(id, 'detail-art')}
     <p>${card.text}</p>${card.source ? `<small>${card.source}${card.credit ? ' · ' + card.credit : ''}</small>` : ''}</div>
-    ${status ? `<p class="hint">${status}</p>` : ''}${action}`,
+    <div class="card-controls">${controls}</div>`,
   { label: (isDebtPile ? 'Technical Debt' : card.type ?? 'Project') + (card.cost === null ? '' : ` · ${cardPrice(card)}`) });
+  detailCard = { ...preview, controls };
 }
 
 function showOnline(prefill = '') {
@@ -322,11 +487,29 @@ async function connectOnline({ id, resume, name }) {
         const prior = session.view;
         session.view = view;
         if (view.game) game = view.game;
+        const mine = prior?.game?.decisionSeat === view.seat;
+        if (view.game && prior?.game) {
+          // Replay what changed, skipping what this player just did themselves.
+          const beats = toBeats(eventsSince(view.game, prior.game.logged ?? Infinity)
+            .filter(event => !mine || (event.verb === 'turn' ? event.seat === view.seat : event.seat !== view.seat)));
+          const handoff = beats.findLastIndex(beat => beat.verb === 'turn');
+          if (game.decisionSeat === view.seat && game.active !== view.seat && !mine) clearSpotlight();
+          if (handoff >= 0 && beats[handoff].seat === view.seat && game.active === view.seat && game.phase !== 'finished') {
+            // This player can act now, so their turn jumps ahead of moves still waiting to be shown.
+            clearSpotlight();
+            beats.splice(0, handoff);
+            beats[0].from = previousSeat(game);
+          }
+          queueBeats(beats);
+        }
         render();
         if (!view.game) {
           if (modalKind === 'online') showOnline();
         } else if (!prior?.game || prior.revision !== view.revision) {
-          if (modalKind !== 'rules') {
+          if (modalKind === 'detail' && !mine && !game.choice && game.phase !== 'finished') {
+            // A rival moved: keep what the player is reading open; only refresh a card's buy or play status.
+            refreshCardControls();
+          } else if (modalKind !== 'rules') {
             closeModal();
             showRequiredModal();
           }
@@ -342,6 +525,7 @@ async function connectOnline({ id, resume, name }) {
         session.status = status;
         session.message = message;
         render();
+        refreshCardControls();
         if (modalKind === 'online' || (status !== 'ready' && modalKind === 'choice')) showOnline();
         else if (status !== 'ready') announcement.textContent = message || 'Connection lost.';
       },
@@ -370,6 +554,7 @@ function leaveOnline() {
   const session = online;
   online = null;
   session?.transport?.close();
+  clearSpotlight();
   const url = new URL(location.href);
   url.searchParams.delete('room');
   history.replaceState(null, '', url);
@@ -402,6 +587,7 @@ function takeMove(command, value, localMove) {
     return commit(changed);
   }
   if (!canInteract()) return;
+  beatQueue.length = 0; // Acting means this player has caught up with anything still queued.
   const sent = online.transport?.move(command, value, online.view.revision);
   if (!sent) announcement.textContent = 'The move could not be sent. Try again when connected.';
 }

@@ -62,8 +62,10 @@ export function viewRoom(room, seat, onlineSeats) {
       hand: index === seat ? player.hand : [],
       durations: player.durations.map(duration => ({ ...duration, packets: Array(duration.packets.length).fill(null) })),
       discard: index === seat ? player.discard : [],
+      counts: { hand: player.hand.length, deck: player.deck.length, discard: player.discard.length },
     })),
     decisionSeat: decisionSeat(game),
+    reaction: game.choice?.kind === 'poacherReaction' ? { treasure: game.choice.treasure ?? null } : null,
     choice: seat === decisionSeat(game) ? game.choice : null,
   };
   return {
