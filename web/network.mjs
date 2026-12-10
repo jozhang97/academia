@@ -2,7 +2,7 @@ import { Peer } from 'peerjs';
 import { applyRoomMove, cleanName, createRoom, seatGuest, shuffleRoom, startMatch, upgradeRoom, validId, viewRoom } from './room.mjs';
 import { signaling, turnEndpoint } from './network-config.mjs';
 
-const protocol = 3;
+const protocol = 4;
 const retryDelay = 2500;
 const peerId = roomId => `academia-${roomId}`;
 const storageKey = id => `academia-room-v1-${id}`;
